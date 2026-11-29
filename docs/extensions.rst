@@ -33,3 +33,13 @@ your User tasks, and report to master regularly.
 
 -  `Boomer <https://github.com/myzhan/boomer/>`__ - Go
 -  `Locust4j <https://github.com/myzhan/locust4j>`__ - Java
+
+MaxoPerf load-testing plugins
+-----------------------------
+
+-  `maxoperf-locust-llm <https://github.com/MaxoPerf/load-testing-plugins/tree/main/locust/llm>`__ -
+   load testing of streaming LLM APIs (OpenAI-compatible and Anthropic) with time to first token
+-  `maxoperf-locust-grpc <https://github.com/MaxoPerf/load-testing-plugins/tree/main/locust/grpc>`__ -
+   a ``GrpcUser`` for unary and streaming gRPC calls, with TLS and mTLS
+-  `maxoperf-locust-live-control <https://github.com/MaxoPerf/load-testing-plugins/tree/main/locust/live-control>`__ -
+   change the number of users, pause and change properties of a running test
