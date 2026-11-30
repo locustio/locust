@@ -452,7 +452,7 @@ def json_user_config(string):
             user_config = [user_config]
 
         for config in user_config:
-            if "user_class_name" not in config:
+            if not isinstance(config, dict) or "user_class_name" not in config:
                 raise configargparse.ArgumentTypeError("The user config must specify a user_class_name")
 
         return user_config
