@@ -1,3 +1,4 @@
+import inspect
 import warnings
 
 # Show deprecation warnings
@@ -9,7 +10,7 @@ def check_for_deprecated_task_set_attribute(class_dict):
 
     if "task_set" in class_dict:
         task_set = class_dict["task_set"]
-        if issubclass(task_set, TaskSet) and not hasattr(task_set, "locust_task_weight"):
+        if inspect.isclass(task_set) and issubclass(task_set, TaskSet) and not hasattr(task_set, "locust_task_weight"):
             warnings.warn(
                 "Usage of User.task_set is deprecated since version 1.0. Set the tasks attribute instead "
                 f"(tasks = [{task_set.__name__}])",
