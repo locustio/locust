@@ -46,6 +46,12 @@ class TestRounding(unittest.TestCase):
         self.assertEqual(5, proper_round(4.5))
         self.assertEqual(6, proper_round(5.5))
 
+    def test_rounding_negative_values(self):
+        self.assertEqual(-2, proper_round(-1.5))
+        self.assertEqual(-3, proper_round(-2.5))
+        self.assertEqual(-2.68, proper_round(-2.675, 2))
+        self.assertEqual(-1.01, proper_round(-1.005, 2))
+
     def test_proper_round_integer_input_with_digits(self):
         # proper_round(int, digits) must not corrupt the value by adding an
         # oversized epsilon.  Before the fix, str(0)='0' has length 1, so the
