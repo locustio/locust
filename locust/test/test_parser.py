@@ -1,6 +1,7 @@
 import locust
 from locust.argument_parser import (
     get_parser,
+    json_user_config,
     parse_locustfile_paths,
     ui_extra_args_dict,
 )
@@ -10,6 +11,8 @@ import unittest
 from io import StringIO
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from unittest import mock
+
+import configargparse
 
 from .mock_locustfile import mock_locustfile
 from .testcases import LocustTestCase
@@ -459,3 +462,14 @@ class TestFindLocustfiles(LocustTestCase):
         with mock.patch("sys.stderr", new=StringIO()):
             with self.assertRaises(SystemExit):
                 parse_locustfile_paths([self.parent_dir1.name, self.parent_dir2.name])
+
+
+class TestConfigUsers(unittest.TestCase):
+    def test_json_user_config_rejects_non_object_config(self):
+        with self.assertRaises(configargparse.ArgumentTypeError) as context:
+            json_user_config("5")
+        self.assertIn("user_class_name", str(context.exception))
+
+    def test_json_user_config_rejects_non_object_in_list(self):
+        with self.assertRaises(configargparse.ArgumentTypeError):
+            json_user_config('[{"user_class_name": "User"}, 5]')
