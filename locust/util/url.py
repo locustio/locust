@@ -7,6 +7,7 @@ def is_url(url: str) -> bool:
     """
     try:
         result = urlparse(url)
-        return result.scheme in ("https", "http") and bool(result.netloc)
+        port = result.port
+        return result.scheme in ("https", "http") and bool(result.netloc) and (port is None or port > 0)
     except ValueError:
         return False
