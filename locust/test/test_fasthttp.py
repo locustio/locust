@@ -300,6 +300,29 @@ class TestFastHttpSession(WebserverTestCase):
         # the server reads the first of the two arg fields
         self.assertEqual("hello", r.text)
 
+    def test_list_of_pairs_payload_is_sent_as_a_form(self):
+        cases = [
+            ([("arg", "hello"), ("arg", "world"), ("page", 2)], "arg=hello&arg=world&page=2"),
+            ((("arg", "hello"), ("page", 2)), "arg=hello&page=2"),
+        ]
+        for data, body in cases:
+            with self.subTest(data=data):
+                # a new client for each case, so a request that fails halfway can't leave the next one waiting
+                r = self.get_client().post("/post", data=data)
+                self.assertEqual(200, r.status_code)
+                self.assertEqual(r.request.body, body)
+                self.assertEqual(
+                    r.request.headers.get("Content-Type"), "application/x-www-form-urlencoded; charset=utf-8"
+                )
+                self.assertEqual("hello", r.text)
+
+    def test_form_payload_leaves_out_none_values(self):
+        s = self.get_client()
+        r = s.post("/post", data={"arg": None, "page": 2, "tags": ["a", None]})
+        self.assertEqual(r.request.body, "page=2&tags=a")
+        # the server gets no arg field at all, not the text "None"
+        self.assertEqual("", r.text)
+
     def test_catch_response_fail_successful_request(self):
         s = self.get_client()
         with s.get("/ultra_fast", catch_response=True) as r:
@@ -864,6 +887,21 @@ class TestFastHttpUserClass(WebserverTestCase):
         stats = self.runner.stats.get(url, method="GET")
         self.assertEqual(1, stats.num_requests)
         self.assertGreater(stats.avg_response_time, 500)
+
+    def test_bytes_urls_reach_the_http_server(self):
+        # as with HttpSession (#3588)
+        for suffix in ("/ultra_fast", "/echo_target/café?q=hello", "/ultra_fast?query=value"):
+            for absolute in (False, True):
+                with self.subTest(suffix=suffix, absolute=absolute):
+                    s = FastHttpSession("http://127.0.0.1:%i" % self.port, self.environment.events.request, user=None)
+                    url = s.base_url + suffix if absolute else suffix
+                    response = s.get(url.encode("utf-8"))
+                    self.assertEqual(200, response.status_code)
+                    if "echo_target" in suffix:
+                        self.assertEqual("/echo_target/café", response.json()["path"])
+                    stats = self.runner.stats.get(url, "GET")
+                    self.assertEqual(1, stats.num_requests)
+                    self.assertEqual(0, stats.num_failures)
 
     def test_client_basic_auth(self):
         class MyUser(FastHttpUser):
