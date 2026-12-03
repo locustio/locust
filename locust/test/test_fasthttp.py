@@ -1,5 +1,5 @@
 from locust import FastHttpUser
-from locust.contrib.fasthttp import FastHttpSession, _construct_basic_auth_str
+from locust.contrib.fasthttp import ErrorResponse, FastHttpSession, FastRequest, FastResponse, _construct_basic_auth_str
 from locust.exception import (
     CatchResponseError,
     InterruptTaskSet,
@@ -456,6 +456,24 @@ class TestFastHttpSession(WebserverTestCase):
         )
         self.assertEqual(s.client.clientpool.client_args["ssl_context_factory"], custom_ssl_context)
         self.assertNotEqual(s.client.clientpool.client_args["ssl_context_factory"], custom_context_with_wrong_option)
+
+    def test_response_ok(self):
+        client = self.get_client()
+        self.assertTrue(client.get("/ultra_fast").ok)
+        self.assertFalse(client.get("/fail").ok)
+
+        error_resp = ErrorResponse(FastRequest("GET", "http://127.0.0.1/"), ConnectionError("boom"))
+        self.assertEqual(0, error_resp.status_code)
+        self.assertFalse(error_resp.ok)
+
+        empty_resp = FastResponse(MagicMock(), request=FastRequest("GET", "http://127.0.0.1/"))
+        empty_resp._response = None
+        self.assertEqual(0, empty_resp.status_code)
+        self.assertFalse(empty_resp.ok)
+
+        failed_client = FastHttpSession("http://127.0.0.1:1", self.environment.events.request, user=None)
+        with failed_client.get("/", catch_response=True) as resp:
+            self.assertFalse(resp.ok)
 
 
 class TestRequestStatsWithWebserver(WebserverTestCase):
