@@ -310,8 +310,13 @@ class FastHttpSession:
             self.client.redirect_response_codes = frozenset()  # type: ignore
 
         start_perf_counter = time.perf_counter()
-        # send request, and catch any exceptions
-        response = self._send_request_safe_mode(method, built_url, payload=data, headers=headers, **kwargs)
+        try:
+            # send request, and catch any exceptions
+            response = self._send_request_safe_mode(method, built_url, payload=data, headers=headers, **kwargs)
+        finally:
+            # restore redirects even if sending raised, or every later request on this session would ignore them
+            if not allow_redirects:
+                self.client.redirect_response_codes = old_redirect_response_codes  # type: ignore
         request_meta = {
             "request_type": method,
             "name": name or url,
@@ -321,9 +326,6 @@ class FastHttpSession:
             "start_time": start_time,
             "url": built_url,  # this is a small deviation from HttpSession, which gets the final (possibly redirected) URL
         }
-
-        if not allow_redirects:
-            self.client.redirect_response_codes = old_redirect_response_codes  # type: ignore
 
         request_meta["response_length"] = 0  # default value, if length cannot be determined
 

@@ -19,7 +19,7 @@ import socket
 import time
 import zlib
 from tempfile import NamedTemporaryFile
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import gevent
 from gevent.pywsgi import WSGIServer
@@ -248,6 +248,15 @@ class TestFastHttpSession(WebserverTestCase):
         get_stats = self.runner.stats.get(url, method="GET")
         self.assertEqual(1, post_stats.num_requests)
         self.assertEqual(0, get_stats.num_requests)
+
+    def test_allow_redirects_false_is_reset_when_the_request_raises(self):
+        s = self.get_client()
+        with patch.object(s.client, "urlopen", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                s.get("/redirect", allow_redirects=False)
+        r = s.get("/redirect")
+        self.assertEqual(200, r.status_code)
+        self.assertNotIn("location", r.headers)
 
     def test_cookie(self):
         s = self.get_client()
