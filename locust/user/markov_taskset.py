@@ -279,16 +279,26 @@ class MarkovTaskSetMeta(TaskSetMeta):
     """
 
     def __new__(mcs, classname, bases, class_dict):
+        cls = type.__new__(mcs, classname, bases, class_dict)
         if not class_dict.get("abstract"):
-            class_dict["abstract"] = False
+            cls.abstract = False
 
-            tasks = get_markov_tasks(class_dict)
-            validate_markov_chain(tasks, class_dict, classname)
-            class_dict["current"] = tasks[0]
+            # Like a TaskSet, a MarkovTaskSet inherits the tasks of its base classes. Collecting the attributes
+            # along the MRO, base classes first, resolves each name as attribute lookup does, so a task defined
+            # again in a subclass replaces the inherited one. The tasks keep the order they were first declared
+            # in, so the chain starts with the first task of the base class.
+            namespace = {}
+            for klass in reversed(cls.__mro__):
+                namespace.update(vars(klass))
+
+            tasks = get_markov_tasks(namespace)
+            validate_markov_chain(tasks, namespace, classname)
+            cls.current = tasks[0]
             for task in tasks:
-                task.transitions = to_weighted_list(task.transitions)
+                # Kept apart from the declared transitions, which a subclass validates again
+                task.weighted_transitions = to_weighted_list(task.transitions)
 
-        return type.__new__(mcs, classname, bases, class_dict)
+        return cls
 
 
 class MarkovTaskSet(TaskSet, metaclass=MarkovTaskSetMeta):
@@ -315,7 +325,7 @@ class MarkovTaskSet(TaskSet, metaclass=MarkovTaskSetMeta):
         """
         fn = self.current
 
-        transitions = getattr(fn, "transitions")
+        transitions = getattr(fn, "weighted_transitions")
         next = random.choice(transitions)
         self.current = getattr(self, next)
 
