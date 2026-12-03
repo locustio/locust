@@ -57,16 +57,6 @@ if TYPE_CHECKING:
         data: str | dict | list | tuple | None
         json: Any
 
-    # Extra keyword arguments accepted by request() besides its named parameters.
-    # python-requests arguments that FastHttpSession does not implement (timeout,
-    # verify, cert, proxies, cookies, hooks) are intentionally omitted so a type
-    # checker will flag them. At runtime, unknown keywords are still forwarded to
-    # geventhttpclient, which would send those requests-only names as params.
-    # See https://github.com/locustio/locust/issues/3611
-    class RequestKwargs(TypedDict, total=False):
-        params: dict | None
-        files: dict | None
-
 
 # Monkey patch geventhttpclient.useragent.CompatRequest so that Cookiejar works with Python >= 3.3
 # More info: https://github.com/requests/requests/pull/871
@@ -231,7 +221,9 @@ class FastHttpSession:
         json: Any = None,
         allow_redirects: bool = True,
         context: dict = {},
-        **kwargs: Unpack[RequestKwargs],
+        params: dict | None = None,
+        files: dict | None = None,
+        **kwargs,
     ) -> ResponseContextManager:  # technically it can also return FastResponse
         """
         Send an HTTP request
@@ -265,14 +257,6 @@ class FastHttpSession:
         :param files: (optional) Dictionary of ``'name': file-like-objects`` for multipart upload.
         :return: A :py:class:`FastResponse <locust.contrib.fasthttp.FastResponse>` object if catch_response is False, and
             :py:class:`ResponseContextManager <locust.contrib.fasthttp.ResponseContextManager>` if True.
-
-        FastHttpSession does not implement the python-requests keyword arguments ``timeout``,
-        ``verify``, ``cert``, ``proxies``, ``cookies`` and ``hooks``. They are omitted from the
-        type hints so a type checker will flag them. Do not pass them at runtime either:
-        geventhttpclient would send them to the server as request parameters. Set the equivalent
-        options on the :py:class:`FastHttpUser <locust.contrib.fasthttp.FastHttpUser>` class
-        instead (for example ``network_timeout``, ``connection_timeout``, ``insecure``,
-        ``proxy_host`` / ``proxy_port``).
         """
         # accept a bytes URL, as HttpSession and requests do, and record its name as text
         if isinstance(url, bytes):
@@ -282,11 +266,14 @@ class FastHttpSession:
         if self.request_name and not name:
             name = self.request_name
 
-        params = kwargs.get("params")
         if isinstance(params, dict):
             # geventhttpclient merges any extra keyword arguments into the params mapping it is given,
             # so pass a copy rather than modifying the caller's dict in place
-            kwargs["params"] = dict(params)
+            params = dict(params)
+        if params is not None:
+            kwargs["params"] = params
+        if files is not None:
+            kwargs["files"] = files
 
         # prepend url with hostname unless it's already an absolute URL
         built_url = self._build_url(url)
@@ -311,7 +298,7 @@ class FastHttpSession:
             if "Accept" not in headers and "accept" not in headers:
                 headers["Accept"] = "application/json"
 
-        if isinstance(data, (Mapping, list, tuple)) and not kwargs.get("files"):
+        if isinstance(data, (Mapping, list, tuple)) and not files:
             # geventhttpclient would send a list value as its repr ("arg=['a', 'b']") and a None value
             # as "None", and fails on a list of pairs, so encode the form here
             data = _encode_form(data)
