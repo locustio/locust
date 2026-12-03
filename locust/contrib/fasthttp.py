@@ -221,6 +221,8 @@ class FastHttpSession:
         json: Any = None,
         allow_redirects: bool = True,
         context: dict = {},
+        params: dict | None = None,
+        files: dict | None = None,
         **kwargs,
     ) -> ResponseContextManager:  # technically it can also return FastResponse
         """
@@ -251,6 +253,8 @@ class FastHttpSession:
             Another side effect of setting stream to True is that the time for downloading the response
             content will not be accounted for in the request time that is reported by Locust.
         :param allow_redirects: (optional) Set to True by default.
+        :param params: (optional) Dictionary of query parameters to include in the request.
+        :param files: (optional) Dictionary of ``'name': file-like-objects`` for multipart upload.
         :return: A :py:class:`FastResponse <locust.contrib.fasthttp.FastResponse>` object if catch_response is False, and
             :py:class:`ResponseContextManager <locust.contrib.fasthttp.ResponseContextManager>` if True.
         """
@@ -261,6 +265,15 @@ class FastHttpSession:
         # if group name has been set and no name parameter has been passed in; set the name parameter to group_name
         if self.request_name and not name:
             name = self.request_name
+
+        if isinstance(params, dict):
+            # geventhttpclient merges any extra keyword arguments into the params mapping it is given,
+            # so pass a copy rather than modifying the caller's dict in place
+            params = dict(params)
+        if params is not None:
+            kwargs["params"] = params
+        if files is not None:
+            kwargs["files"] = files
 
         # prepend url with hostname unless it's already an absolute URL
         built_url = self._build_url(url)
@@ -285,7 +298,7 @@ class FastHttpSession:
             if "Accept" not in headers and "accept" not in headers:
                 headers["Accept"] = "application/json"
 
-        if isinstance(data, (Mapping, list, tuple)) and not kwargs.get("files"):
+        if isinstance(data, (Mapping, list, tuple)) and not files:
             # geventhttpclient would send a list value as its repr ("arg=['a', 'b']") and a None value
             # as "None", and fails on a list of pairs, so encode the form here
             data = _encode_form(data)
@@ -356,9 +369,10 @@ class FastHttpSession:
         """Sends a GET request"""
         return self.request("GET", url, **kwargs)
 
-    def iter_lines(self, url: str, method: str = "GET", **kwargs) -> Generator[str]:
+    def iter_lines(self, url: str, method: str = "GET", **kwargs: Unpack[RESTKwargs]) -> Generator[str]:
         """Sends a iter_lines request for streaming responses"""
-        response = self.request(method, url, stream=True, **kwargs)
+        kwargs["stream"] = True
+        response = self.request(method, url, **kwargs)
         response.raise_for_status()
 
         decoder = getincrementaldecoder("utf-8")(errors="replace")
