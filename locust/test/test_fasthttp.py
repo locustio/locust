@@ -649,6 +649,36 @@ class TestFastHttpUserClass(WebserverTestCase):
         self.assertEqual("hello", r.text)
         self.assertEqual({"X-Header-Test": "hello"}, headers)
 
+    def test_client_keeps_given_headers_in_any_case(self):
+        # Header names are case-insensitive, so a header given in a different case or in default_headers
+        # must not be replaced by the Accept-Encoding, Content-Type and Accept headers added by default
+        def application(environ, start_response):
+            sent = [environ.get(key, "") for key in ("HTTP_ACCEPT_ENCODING", "CONTENT_TYPE", "HTTP_ACCEPT")]
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            return ["|".join(sent).encode()]
+
+        server = WSGIServer(("127.0.0.1", 0), application, log=None)
+        server.start()
+        self.addCleanup(server.stop)
+
+        class MyUser(FastHttpUser):
+            host = f"http://127.0.0.1:{server.server_port}"
+
+        class MyUserWithDefaultHeaders(MyUser):
+            default_headers = {"accept-encoding": "identity", "Content-type": "application/vnd.api+json"}
+
+        client = MyUser(self.environment).client
+        r = client.get("/", headers={"ACCEPT-ENCODING": "identity"})
+        self.assertEqual("identity||", r.text)
+        r = client.post("/", data={"a": "1"}, headers={"Content-type": "text/plain"})
+        self.assertEqual("gzip, deflate, br|text/plain|", r.text)
+        r = client.post("/", json={"a": 1}, headers={"content-TYPE": "application/vnd.api+json", "ACCEPT": "*/*"})
+        self.assertEqual("gzip, deflate, br|application/vnd.api+json|*/*", r.text)
+
+        client = MyUserWithDefaultHeaders(self.environment).client
+        r = client.post("/", json={"a": 1})
+        self.assertEqual("identity|application/vnd.api+json|application/json", r.text)
+
     def test_client_get(self):
         class MyUser(FastHttpUser):
             host = "http://127.0.0.1:%i" % self.port
