@@ -1,5 +1,5 @@
-from decimal import ROUND_HALF_UP, Decimal
 import math
+from decimal import ROUND_HALF_UP, Decimal
 
 
 def proper_round(val: int | float, digits: int = 0) -> int | float:
