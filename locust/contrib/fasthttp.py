@@ -673,8 +673,8 @@ class FastResponse(CompatResponse):
 
     @property
     def ok(self):
-        """Returns True if :attr:`status_code` is less than 400, False if not."""
-        return self.status_code < 400
+        """Returns True if :attr:`status_code` is between 100 and 399 and no error occurred, False if not."""
+        return 100 <= self.status_code < 400 and getattr(self, "error", None) is None
 
     def _content(self):  # type: ignore
         if self.headers is None:
