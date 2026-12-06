@@ -15,7 +15,7 @@ request_names: set[str] = set()
 
 def setup_opentelemetry(locustfile: str, profile: str | None) -> bool:
     try:
-        from opentelemetry import _logs, metrics, trace
+        from opentelemetry import logs, metrics, trace
         from opentelemetry.sdk.resources import Resource
     except ImportError:
         logger.error("OpenTelemetry SDK is not installed, opentelemetry not enabled. Run 'pip install locust[otel]'")
@@ -94,7 +94,7 @@ def setup_opentelemetry(locustfile: str, profile: str | None) -> bool:
 
     if logs_exporters:
         logger_provider = _setup_logger_provider(resource, logs_exporters)
-        _logs.set_logger_provider(logger_provider)
+        logs.set_logger_provider(logger_provider)
 
     _setup_auto_instrumentation()
 
@@ -199,8 +199,8 @@ def _setup_meter_provider(resource, metrics_exporters):
 
 
 def _setup_logger_provider(resource, logs_exporters):
-    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-    from opentelemetry.sdk._logs.export import (
+    from opentelemetry.sdk.logs import LoggerProvider, LoggingHandler
+    from opentelemetry.sdk.logs.export import (
         BatchLogRecordProcessor,
         ConsoleLogRecordExporter,
         SimpleLogRecordProcessor,
