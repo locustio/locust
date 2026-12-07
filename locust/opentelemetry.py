@@ -15,7 +15,7 @@ request_names: set[str] = set()
 
 def setup_opentelemetry(locustfile: str, profile: str | None) -> bool:
     try:
-        from opentelemetry import _logs, metrics, trace
+        from opentelemetry import logs, metrics, trace
         from opentelemetry.sdk.resources import Resource
     except ImportError:
         logger.error("OpenTelemetry SDK is not installed, opentelemetry not enabled. Run 'pip install locust[otel]'")
@@ -94,7 +94,7 @@ def setup_opentelemetry(locustfile: str, profile: str | None) -> bool:
 
     if logs_exporters:
         logger_provider = _setup_logger_provider(resource, logs_exporters)
-        _logs.set_logger_provider(logger_provider)
+        logs.set_logger_provider(logger_provider)
 
     _setup_auto_instrumentation()
 
@@ -199,8 +199,9 @@ def _setup_meter_provider(resource, metrics_exporters):
 
 
 def _setup_logger_provider(resource, logs_exporters):
-    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-    from opentelemetry.sdk._logs.export import (
+    from opentelemetry.logs import LogRecord
+    from opentelemetry.sdk.logs import LoggerProvider
+    from opentelemetry.sdk.logs.export import (
         BatchLogRecordProcessor,
         ConsoleLogRecordExporter,
         SimpleLogRecordProcessor,
@@ -244,8 +245,30 @@ def _setup_logger_provider(resource, logs_exporters):
         else:
             logger.warning(f"Unknown logs exporter '{exporter}'. Ignored")
 
-    # set up logging bridge
-    otel_handler = LoggingHandler(logger_provider=logger_provider)
+    class OpenTelemetryLoggingHandler(logging.Handler):
+        def __init__(self):
+            super().__init__()
+            self.otel_logger = logger_provider.get_logger("locust")
+
+        def emit(self, record):
+            try:
+                attributes = {
+                    "logger.name": record.name,
+                    "code.filepath": record.pathname,
+                    "code.lineno": record.lineno,
+                }
+                self.otel_logger.emit(
+                    LogRecord(
+                        timestamp=int(record.created * 1_000_000_000),
+                        severity_text=record.levelname,
+                        body=self.format(record),
+                        attributes=attributes,
+                    )
+                )
+            except Exception:
+                self.handleError(record)
+
+    otel_handler = OpenTelemetryLoggingHandler()
     otel_handler.name = "opentelemetry"
     logging.getLogger().addHandler(otel_handler)
     # locust loggers are configured with propagate=False, so they need this handler explicitly.
