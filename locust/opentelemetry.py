@@ -199,7 +199,8 @@ def _setup_meter_provider(resource, metrics_exporters):
 
 
 def _setup_logger_provider(resource, logs_exporters):
-    from opentelemetry.sdk.logs import LoggerProvider, LoggingHandler
+    from opentelemetry.logs import LogRecord
+    from opentelemetry.sdk.logs import LoggerProvider
     from opentelemetry.sdk.logs.export import (
         BatchLogRecordProcessor,
         ConsoleLogRecordExporter,
@@ -244,8 +245,30 @@ def _setup_logger_provider(resource, logs_exporters):
         else:
             logger.warning(f"Unknown logs exporter '{exporter}'. Ignored")
 
-    # set up logging bridge
-    otel_handler = LoggingHandler(logger_provider=logger_provider)
+    class OpenTelemetryLoggingHandler(logging.Handler):
+        def __init__(self):
+            super().__init__()
+            self.otel_logger = logger_provider.get_logger("locust")
+
+        def emit(self, record):
+            try:
+                attributes = {
+                    "logger.name": record.name,
+                    "code.filepath": record.pathname,
+                    "code.lineno": record.lineno,
+                }
+                self.otel_logger.emit(
+                    LogRecord(
+                        timestamp=int(record.created * 1_000_000_000),
+                        severity_text=record.levelname,
+                        body=self.format(record),
+                        attributes=attributes,
+                    )
+                )
+            except Exception:
+                self.handleError(record)
+
+    otel_handler = OpenTelemetryLoggingHandler()
     otel_handler.name = "opentelemetry"
     logging.getLogger().addHandler(otel_handler)
     # locust loggers are configured with propagate=False, so they need this handler explicitly.
