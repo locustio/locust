@@ -7,6 +7,13 @@ import gevent
 import socketio
 
 
+def _payload_length(data: Any) -> int:
+    try:
+        return len(data)
+    except TypeError:  # e.g. None or a number
+        return 0
+
+
 class SocketIOClient(socketio.Client):
     def __init__(self, request_event: EventHook, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -32,7 +39,7 @@ class SocketIOClient(socketio.Client):
             request_type="WSS",
             name=name,
             response_time=0,
-            response_length=len(data or []),
+            response_length=_payload_length(data),
             exception=exception,
             context={},
         )
@@ -50,7 +57,7 @@ class SocketIOClient(socketio.Client):
             request_type="WSE",
             name=str(event),
             response_time=0,
-            response_length=len(data or []),
+            response_length=_payload_length(data),
             exception=exception,
             context={},
         )
@@ -62,10 +69,12 @@ class SocketIOClient(socketio.Client):
         with self.request_event.measure("WSC", event) as _:
             return super().call(event, data, *args, **kwargs)
 
-    def on_message(self, event: str, data: str) -> None:
+    def on_message(self, event: str, data: Any = None, *args: Any) -> None:
         """
         This is the default handler for events received.
         You can register separate handlers using self.sio.on(event, handler)
+
+        An event can arrive with no data or with several arguments, so ``data`` is the first one (if any).
 
         Measuring response_time isn't obvious for WebSockets/SocketIO so we set them to 0.
         Sometimes response time can be inferred from the event data (if it contains a timestamp)
@@ -75,7 +84,7 @@ class SocketIOClient(socketio.Client):
             request_type="WSR",
             name=event,
             response_time=0,
-            response_length=len(data or []),
+            response_length=_payload_length(data),
             exception=None,
             context={},
         )
