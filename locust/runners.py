@@ -81,6 +81,28 @@ def locust_exception_handler(environment: Environment):
     return handler
 
 
+def worker_ready_additional_wait() -> float:
+    """
+    Value of LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP, in seconds.
+
+    Read every time a worker finishes a run, so it must not raise: an exception here
+    escapes WorkerRunner.worker() and takes the worker's message loop down for the rest
+    of the process. The worker keeps heartbeating and looks connected to the master, but
+    never returns to ready and never runs another test.
+    """
+    value = os.getenv("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", "")
+    if not value:
+        return 0.0
+    try:
+        return float(value)
+    except ValueError:
+        logger.warning(
+            f"LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP={value!r} is not a number of seconds, "
+            "using 0 instead."
+        )
+        return 0.0
+
+
 class ExceptionDict(TypedDict):
     count: int
     msg: str
@@ -1427,7 +1449,7 @@ class WorkerRunner(DistributedRunner):
                 self.client.send(Message("client_stopped", None, self.client_id))
                 # +additional_wait is just a small buffer to account for the random network latencies and/or other
                 # random delays inherent to distributed systems.
-                additional_wait = int(os.getenv("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", 0))
+                additional_wait = worker_ready_additional_wait()
                 gevent.sleep(self.environment.stop_timeout + additional_wait)
                 self.client.send(Message("client_ready", __version__, self.client_id))
                 self.worker_state = STATE_INIT
