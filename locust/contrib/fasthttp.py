@@ -105,6 +105,19 @@ def _encode_form(data: Mapping | list | tuple) -> str:
     return urlencode(fields)
 
 
+def _latin1_str(value):
+    return value.decode("latin-1") if isinstance(value, bytes) else value
+
+
+def _decode_header_bytes(headers: Mapping) -> Mapping:
+    """Decode the header names and values given as bytes, which requests accepts, as latin-1. geventhttpclient
+    encodes the request head as latin-1, so the same bytes are sent, but it would send a bytes value as its repr
+    ("b'value'") and fails on a bytes name. Headers without bytes are returned as they are."""
+    if not any(isinstance(key, bytes) or isinstance(value, bytes) for key, value in headers.items()):
+        return headers
+    return {_latin1_str(key): _latin1_str(value) for key, value in headers.items()}
+
+
 def insecure_ssl_context_factory():
     return gevent.ssl._create_unverified_context()
 
@@ -130,6 +143,9 @@ class FastHttpSession:
         # Requests can be grouped under a common name by setting request_name, or by using the rename_request context manager
         # This is an alternative to passing in the "name" parameter to the requests function
         self.request_name: str | None = None
+
+        if kwargs.get("headers"):
+            kwargs["headers"] = _decode_header_bytes(kwargs["headers"])
 
         if not ssl_context_factory:
             if insecure:
@@ -283,7 +299,7 @@ class FastHttpSession:
         if self.user:
             context = {**self.user.context(), **context}
 
-        headers = dict(headers) if headers else {}
+        headers = dict(_decode_header_bytes(headers)) if headers else {}
         if auth:
             headers["Authorization"] = _construct_basic_auth_str(auth[0], auth[1])
         elif self.auth_header:

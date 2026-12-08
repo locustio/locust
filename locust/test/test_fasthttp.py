@@ -667,6 +667,42 @@ class TestFastHttpUserClass(WebserverTestCase):
         self.assertEqual("hello", r.text)
         self.assertEqual({"X-Header-Test": "hello"}, headers)
 
+    def test_client_request_headers_given_as_bytes(self):
+        # like requests, send the bytes themselves, not their repr ("b'hello'")
+        class MyUser(FastHttpUser):
+            host = "http://127.0.0.1:%i" % self.port
+
+        locust = MyUser(self.environment)
+        for headers, expected in [
+            ({"X-Header-Test": b"hello"}, "hello"),
+            ({b"X-Header-Test": b"hello"}, "hello"),
+            ({b"X-Header-Test": "hello"}, "hello"),
+            ({"X-Header-Test": b"Z\xfcrich"}, "Zürich"),  # the server decodes the header as latin-1
+        ]:
+            with self.subTest(headers=headers):
+                r = locust.client.get("/request_header_test", headers=headers)
+                self.assertEqual(200, r.status_code)
+                self.assertEqual(expected, r.text)
+                self.assertEqual(expected, r.request.headers.get("X-Header-Test"))
+
+    def test_client_request_headers_given_as_bytes_are_not_modified(self):
+        class MyUser(FastHttpUser):
+            host = "http://127.0.0.1:%i" % self.port
+
+        locust = MyUser(self.environment)
+        headers = {b"X-Header-Test": b"hello"}
+        locust.client.get("/request_header_test", headers=headers)
+        self.assertEqual({b"X-Header-Test": b"hello"}, headers)
+
+    def test_default_headers_given_as_bytes(self):
+        class MyUser(FastHttpUser):
+            host = "http://127.0.0.1:%i" % self.port
+            default_headers = {b"X-Header-Test": b"hello"}
+
+        r = MyUser(self.environment).client.get("/request_header_test")
+        self.assertEqual(200, r.status_code)
+        self.assertEqual("hello", r.text)
+
     def test_client_get(self):
         class MyUser(FastHttpUser):
             host = "http://127.0.0.1:%i" % self.port
