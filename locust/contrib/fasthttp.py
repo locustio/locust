@@ -676,6 +676,11 @@ class FastResponse(CompatResponse):
         """Returns True if :attr:`status_code` is between 100 and 399 and no error occurred, False if not."""
         return 100 <= self.status_code < 400 and getattr(self, "error", None) is None
 
+    def __bool__(self) -> bool:
+        """Returns :attr:`ok`, like a requests Response, so ``if response:`` tests the outcome of the request.
+        Without this, the truth value would come from the Content-Length that geventhttpclient declares as len()."""
+        return self.ok
+
     def _content(self):  # type: ignore
         if self.headers is None:
             return None
