@@ -3669,6 +3669,97 @@ class TestWorkerRunner(LocustTestCase):
             # check that locust user did not get to finish
             self.assertEqual(1, MyTestUser._test_state)
 
+    def _spawn_one_user(self, client, worker):
+        client.mocked_send(
+            Message(
+                "spawn",
+                {
+                    "timestamp": 1605538584,
+                    "user_classes_count": {"MyTestUser": 1},
+                    "host": "",
+                    "stop_timeout": 0,
+                    "parsed_options": {},
+                },
+                "dummy_client_id",
+            )
+        )
+        worker.spawning_greenlet.join()
+
+    def _stop_and_wait_for_ready(self, client, worker):
+        client.mocked_send(Message("stop", None, "dummy_client_id"))
+        worker.user_greenlets.join()
+        # the worker sends its second client_ready from its own greenlet, so the test has
+        # to hand the hub back to it before looking at the outbox
+        deadline = time.time() + 2
+        while time.time() < deadline and len(client.get_messages("client_ready")) < 2:
+            gevent.sleep(0.01)
+
+    def test_empty_additional_wait_returns_worker_to_ready(self):
+        # An unset variable in a docker-compose environment list, or a typo'd name inside
+        # `${LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP}`, arrives as an empty
+        # string, which int() refused to read.
+        class MyTestUser(User):
+            @task
+            def the_task(self):
+                gevent.sleep(0.2)
+
+        with (
+            patch_env("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", ""),
+            mock.patch("locust.rpc.rpc.Client", mocked_rpc()) as client,
+        ):
+            worker = self.get_runner(environment=Environment(), user_classes=[MyTestUser], client=client)
+            self._spawn_one_user(client, worker)
+            self._stop_and_wait_for_ready(client, worker)
+            self.assertEqual(
+                2,
+                len(client.get_messages("client_ready")),
+                "worker never told the master it was ready for the next run",
+            )
+            worker.quit()
+
+    def test_fractional_additional_wait_is_a_fraction_of_a_second(self):
+        class MyTestUser(User):
+            @task
+            def the_task(self):
+                gevent.sleep(0.2)
+
+        with (
+            patch_env("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", "0.05"),
+            mock.patch("locust.rpc.rpc.Client", mocked_rpc()) as client,
+        ):
+            worker = self.get_runner(environment=Environment(), user_classes=[MyTestUser], client=client)
+            self._spawn_one_user(client, worker)
+            started = time.time()
+            self._stop_and_wait_for_ready(client, worker)
+            waited = time.time() - started
+            self.assertEqual(2, len(client.get_messages("client_ready")))
+            self.assertGreaterEqual(waited, 0.05, f"additional wait of 0.05s was dropped (waited {waited:.3f}s)")
+            worker.quit()
+
+    def test_unusable_additional_wait_warns_and_keeps_the_worker(self):
+        # The worker's message loop is the only thing that makes it usable, so a value
+        # that cannot be read may not be allowed to raise out of it: the worker keeps
+        # heartbeating and looks connected to the master forever.
+        class MyTestUser(User):
+            @task
+            def the_task(self):
+                gevent.sleep(0.2)
+
+        with (
+            patch_env("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", "5 seconds"),
+            mock.patch("locust.rpc.rpc.Client", mocked_rpc()) as client,
+        ):
+            worker = self.get_runner(environment=Environment(), user_classes=[MyTestUser], client=client)
+            self._spawn_one_user(client, worker)
+            with self.assertLogs("locust.runners", level="WARNING") as logs:
+                self._stop_and_wait_for_ready(client, worker)
+            self.assertTrue(
+                any("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP" in line for line in logs.output),
+                f"no warning about the unusable value: {logs.output}",
+            )
+            self.assertEqual(2, len(client.get_messages("client_ready")))
+            worker.quit()
+
     def test_spawn_message_builds_default_args_once(self):
         # Building the default args parses the whole argument parser, which blocks
         # the worker's event loop, so a spawn message must do it exactly once.
