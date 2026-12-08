@@ -187,6 +187,54 @@ class StandaloneIntegrationTests(ProcessIntegrationTest):
                 tp.expect("Shutting down (exit code 42)")
                 tp.expect("Exit code in quit event 42", stream="stdout")
 
+    def test_skip_monkey_patch_zero_still_patches(self):
+        """LOCUST_SKIP_MONKEY_PATCH=0 must not be read as "the variable is set"."""
+        with temporary_file(
+            content=textwrap.dedent(
+                """
+                from gevent import monkey
+                from locust import User, constant, task
+
+                class TestUser(User):
+                    wait_time = constant(3)
+                    @task
+                    def my_task(self):
+                        pass
+
+                if not monkey.is_module_patched("socket"):
+                    raise RuntimeError("monkey patching was skipped")
+                """
+            )
+        ) as file_path:
+            with TestProcess(
+                f"locust -f {file_path} --headless -u 1 -r 1",
+                extra_env={"LOCUST_SKIP_MONKEY_PATCH": "0"},
+            ) as tp:
+                tp.expect("Starting Locust")
+                tp.not_expect_any("monkey patching was skipped")
+
+    def test_playwright_zero_does_not_abort_import(self):
+        """LOCUST_PLAYWRIGHT=0 used to be a hard exit(1) on every locust command."""
+        with temporary_file(
+            content=textwrap.dedent(
+                """
+                from locust import User, constant, task
+
+                class TestUser(User):
+                    wait_time = constant(3)
+                    @task
+                    def my_task(self):
+                        pass
+                """
+            )
+        ) as file_path:
+            with TestProcess(
+                f"locust -f {file_path} --headless -u 1 -r 1",
+                extra_env={"LOCUST_PLAYWRIGHT": "0"},
+            ) as tp:
+                tp.expect("Starting Locust")
+                tp.not_expect_any("LOCUST_PLAYWRIGHT setting is no longer needed", stream="stdout")
+
     def test_webserver(self):
         with temporary_file(
             content=textwrap.dedent(

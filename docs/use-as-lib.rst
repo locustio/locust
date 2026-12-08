@@ -54,6 +54,8 @@ Skipping monkey patching
 
 Some packages such as boto3 may have incompatibility when using Locust as a library, where monkey patching is already applied. In this case monkey patching may be disabled by setting ``LOCUST_SKIP_MONKEY_PATCH=1`` as env variable.
 
+Locust reads that variable the same way it reads the ``LOCUST_*`` command line variables: ``0``, ``false``, ``no`` and ``off`` (in any case) leave monkey patching enabled, any other non-empty value disables it.
+
 Full example
 ============
 
