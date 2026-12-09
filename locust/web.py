@@ -611,8 +611,27 @@ class WebUI:
         def update_user():
             assert request.method == "POST"
 
-            user_settings = json.loads(request.data)
-            self.environment.update_user_class(user_settings)
+            try:
+                user_settings = json.loads(request.data)
+            except json.JSONDecodeError as e:
+                err_msg = f"Invalid user config: request body is not valid JSON ({e})"
+                logger.error(err_msg)
+                return jsonify({"success": False, "message": err_msg})
+
+            if not isinstance(user_settings, dict) or "user_class_name" not in user_settings:
+                err_msg = "Invalid user config: expected a JSON object containing a 'user_class_name'"
+                logger.error(err_msg)
+                return jsonify({"success": False, "message": err_msg})
+
+            try:
+                self.environment.update_user_class(user_settings)
+            except KeyError:
+                err_msg = (
+                    "Error applying user config, probably you tried to specify config for a User not present in "
+                    f"your locustfile: {user_settings['user_class_name']!r}"
+                )
+                logger.error(err_msg)
+                return jsonify({"success": False, "message": err_msg})
 
             return {}, 201
 
