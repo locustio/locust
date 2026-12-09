@@ -1,5 +1,6 @@
 from locust import TaskSet, User, between, constant, constant_pacing, constant_throughput, poisson
 from locust.env import Environment
+from locust.exception import MissingWaitTimeError
 
 import importlib
 import random
@@ -134,3 +135,18 @@ class TestWaitTime(LocustTestCase):
     def test_poisson_invalid_rate(self):
         self.assertRaises(ValueError, poisson, 0)
         self.assertRaises(ValueError, poisson, -1)
+
+    def test_missing_wait_time_error_names_the_classes(self):
+        class UserWithoutWaitTime(User):
+            wait_time = None
+
+        class TaskSetWithoutWaitTime(TaskSet):
+            pass
+
+        task_set = TaskSetWithoutWaitTime(UserWithoutWaitTime(self.environment))
+        with self.assertRaises(MissingWaitTimeError) as context:
+            task_set.wait_time()
+        message = str(context.exception)
+        self.assertIn("UserWithoutWaitTime", message)
+        self.assertIn("TaskSetWithoutWaitTime", message)
+        self.assertNotIn("{", message)
