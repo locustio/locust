@@ -191,7 +191,8 @@ to log out.
 
 .. note::
 
-    MarkovTaskSets require at least one task with transitions defined. All tasks must eventually be reachable from the
+    MarkovTaskSets require at least one task with transitions defined, and each task needs at least one transition
+    with a weight above 0 (a transition with weight 0 is never taken). All tasks must eventually be reachable from the
     first task, and tags are not supported with MarkovTaskSets as they could make the Markov chain invalid.
 
 .. code-block:: python
