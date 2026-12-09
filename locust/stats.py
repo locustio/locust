@@ -1264,7 +1264,7 @@ def _is_valid_percentile(parameter) -> bool:
         if 0 < float(parameter) < 1:
             return True
         return False
-    except ValueError:
+    except (TypeError, ValueError):
         return False
 
 
@@ -1275,6 +1275,14 @@ def validate_stats_configuration() -> None:
 
     No return in normal conditional. Stops locust execution on error.
     """
+    for name, value in (
+        ("PERCENTILES_TO_CHART", PERCENTILES_TO_CHART),
+        ("PERCENTILES_TO_STATISTICS", PERCENTILES_TO_STATISTICS),
+    ):
+        if not isinstance(value, (list, tuple)):
+            sys.stderr.write(f"stats.{name} parameter needs to be a list of percentiles, Eg [0.95]\n")
+            sys.exit(1)
+
     if len(PERCENTILES_TO_CHART) > 6:
         sys.stderr.write("stats.PERCENTILES_TO_CHART parameter should be a maximum of 6 parameters \n")
         sys.exit(1)
