@@ -1308,6 +1308,80 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
             {"host": "http://localhost", "tasks": ["my_task_2"], "fixed_count": 0, "weight": 1},
         )
 
+    def test_update_user_endpoint_unknown_user_class(self):
+        class MyUser(User):
+            @task
+            def my_task(self):
+                pass
+
+            host = "http://example.com"
+
+        self.environment.user_classes = [MyUser]
+        self.environment.available_user_classes = {"User1": MyUser}
+        self.environment.available_user_tasks = {"User1": MyUser.tasks}
+
+        response = requests.post(
+            "http://127.0.0.1:%i/user" % self.web_port,
+            json={"user_class_name": "NoSuchUser"},
+        )
+
+        body = response.json()
+        self.assertEqual(200, response.status_code)
+        self.assertIn("application/json", response.headers["Content-Type"])
+        self.assertFalse(body["success"])
+        self.assertIn("not present in your locustfile", body["message"])
+        self.assertIn("NoSuchUser", body["message"])
+        self.assertEqual("http://example.com", MyUser.host)
+
+    def test_update_user_endpoint_malformed_payload(self):
+        class MyUser(User):
+            @task
+            def my_task(self):
+                pass
+
+            host = "http://example.com"
+
+        self.environment.user_classes = [MyUser]
+        self.environment.available_user_classes = {"User1": MyUser}
+        self.environment.available_user_tasks = {"User1": MyUser.tasks}
+
+        for label, kwargs in (
+            ("body is not json", {"data": "hello"}),
+            ("body is empty", {"data": ""}),
+            ("body is a json array", {"data": json.dumps([{"user_class_name": "User1"}])}),
+            ("body is a json number", {"data": json.dumps(42)}),
+            ("user_class_name is missing", {"json": {"host": "http://localhost"}}),
+        ):
+            with self.subTest(payload=label):
+                response = requests.post("http://127.0.0.1:%i/user" % self.web_port, **kwargs)
+
+                body = response.json()
+                self.assertEqual(200, response.status_code)
+                self.assertIn("application/json", response.headers["Content-Type"])
+                self.assertFalse(body["success"])
+                self.assertIn("Invalid user config", body["message"])
+
+    def test_update_user_endpoint_valid_config(self):
+        class MyUser(User):
+            @task
+            def my_task(self):
+                pass
+
+            host = "http://example.com"
+
+        self.environment.user_classes = [MyUser]
+        self.environment.available_user_classes = {"User1": MyUser}
+        self.environment.available_user_tasks = {"User1": MyUser.tasks}
+
+        response = requests.post(
+            "http://127.0.0.1:%i/user" % self.web_port,
+            json={"user_class_name": "User1", "host": "http://localhost"},
+        )
+
+        self.assertEqual(201, response.status_code)
+        self.assertEqual({}, response.json())
+        self.assertEqual("http://localhost", self.environment.available_user_classes["User1"].host)
+
     def test_missing_index_template(self):
         expected_message = (
             "Web UI assets are missing. If running Locust from source, "
