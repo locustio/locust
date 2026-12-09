@@ -39,6 +39,8 @@ _TEST_CSV_STATS_INTERVAL_WAIT_SEC = _TEST_CSV_STATS_INTERVAL_SEC + 0.1
 _TEST_PERCENTILES_TO_CHART_MANY = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]
 _TEST_PERCENTILES_TOO_HIGH = [1.5, 2.95]
 _TEST_PERCENTILES_WRONG_TYPE = ["a", "b"]
+_TEST_PERCENTILES_MEMBER_NONE = [None, 0.95]
+_TEST_PERCENTILES_NOT_A_LIST = 0.95
 
 
 def _write_csv_files(environment, stats_base_name, full_history=False):
@@ -89,6 +91,50 @@ class TestStatsValidation(unittest.TestCase):
 
     @mock.patch("locust.stats.PERCENTILES_TO_CHART", new=_TEST_PERCENTILES_WRONG_TYPE)
     def test_stats_validation_fail_on_wrong_type_chart_value(self):
+        out = StringIO()
+        with mock.patch("sys.stderr", new=out):
+            with self.assertRaises(SystemExit) as error:
+                locust.stats.validate_stats_configuration()
+        out.seek(0)
+        stderr = out.read()
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn("need to be float", stderr)
+
+    @mock.patch("locust.stats.PERCENTILES_TO_CHART", new=_TEST_PERCENTILES_NOT_A_LIST)
+    def test_stats_validation_fail_on_non_sequence_chart_value(self):
+        out = StringIO()
+        with mock.patch("sys.stderr", new=out):
+            with self.assertRaises(SystemExit) as error:
+                locust.stats.validate_stats_configuration()
+        out.seek(0)
+        stderr = out.read()
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn("needs to be a list of percentiles", stderr)
+
+    @mock.patch("locust.stats.PERCENTILES_TO_STATISTICS", new=_TEST_PERCENTILES_NOT_A_LIST)
+    def test_stats_validation_fail_on_non_sequence_statistic_value(self):
+        out = StringIO()
+        with mock.patch("sys.stderr", new=out):
+            with self.assertRaises(SystemExit) as error:
+                locust.stats.validate_stats_configuration()
+        out.seek(0)
+        stderr = out.read()
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn("needs to be a list of percentiles", stderr)
+
+    @mock.patch("locust.stats.PERCENTILES_TO_CHART", new=_TEST_PERCENTILES_MEMBER_NONE)
+    def test_stats_validation_fail_on_none_chart_value(self):
+        out = StringIO()
+        with mock.patch("sys.stderr", new=out):
+            with self.assertRaises(SystemExit) as error:
+                locust.stats.validate_stats_configuration()
+        out.seek(0)
+        stderr = out.read()
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn("need to be float", stderr)
+
+    @mock.patch("locust.stats.PERCENTILES_TO_STATISTICS", new=_TEST_PERCENTILES_MEMBER_NONE)
+    def test_stats_validation_fail_on_none_statistic_value(self):
         out = StringIO()
         with mock.patch("sys.stderr", new=out):
             with self.assertRaises(SystemExit) as error:
