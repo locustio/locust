@@ -639,14 +639,20 @@ class FastResponse(CompatResponse):
             content_encoding = "identity"
         decompressor = _StreamDecompressor(content_encoding)
 
+        # Decode across reads, so a multi-byte character that is split between two of them is
+        # decoded as one character instead of two undecodable bytes. iter_lines decodes the
+        # same way for the lines it yields.
+        decoder = getincrementaldecoder("utf-8")() if decode_content else None
+
         def decoded(chunk: bytes) -> str | bytes:
-            if decode_content:
-                try:
-                    return chunk.decode("utf-8")
-                except UnicodeDecodeError:
-                    # If decoding fails, preserve the data in byte format.
-                    pass
-            return chunk
+            if decoder is None:
+                return chunk
+            try:
+                return decoder.decode(chunk)
+            except UnicodeDecodeError:
+                # Not UTF-8, e.g. a binary body: hand the bytes on as they are.
+                decoder.reset()
+                return chunk
 
         while True:
             try:
@@ -655,13 +661,24 @@ class FastResponse(CompatResponse):
                     break
 
                 chunk = decompressor.decompress(chunk)
-                if chunk:
-                    yield decoded(chunk)
+                if chunk and (decoded_chunk := decoded(chunk)):
+                    yield decoded_chunk
             except (HTTPConnectionClosed, ConnectionError):
                 break
 
         if tail := decompressor.flush():
-            yield decoded(tail)
+            if decoded_tail := decoded(tail):
+                yield decoded_tail
+
+        if decoder is not None:
+            try:
+                if final_chunk := decoder.decode(b"", final=True):
+                    yield final_chunk
+            except UnicodeDecodeError:
+                # The body ends in the middle of a character: hand over the bytes that are left,
+                # the same way an undecodable chunk is handed over.
+                if leftover := decoder.getstate()[0]:
+                    yield leftover
 
     @property
     def status_code(self) -> int:

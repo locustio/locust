@@ -231,6 +231,32 @@ class TestFastHttpSession(WebserverTestCase):
             stream=True,
         )
 
+    def _iter_content_client(self, body):
+        def application(environ, start_response):
+            start_response("200 OK", [("Content-Type", "text/plain; charset=utf-8")])
+            return [body]
+
+        server = WSGIServer(("127.0.0.1", 0), application, log=None)
+        server.start()
+        self.addCleanup(server.stop)
+        return FastHttpSession(f"http://127.0.0.1:{server.server_port}", self.environment.events.request, user=None)
+
+    def test_iter_content_decodes_a_multibyte_character_split_between_reads(self):
+        body = "héllo wörld é界😀".encode()
+        client = self._iter_content_client(body)
+        # one byte per read: every multi-byte character is split between two reads
+        self.assertEqual(list(body.decode("utf-8")), list(client.get("/", stream=True).iter_content(chunk_size=1)))
+
+    def test_iter_content_keeps_bytes_for_a_body_that_is_not_utf8(self):
+        body = b"\xff\xfe\x00binary"
+        client = self._iter_content_client(body)
+        self.assertEqual([body], list(client.get("/", stream=True).iter_content(chunk_size=1024)))
+
+    def test_iter_content_returns_the_leftover_bytes_of_a_truncated_character(self):
+        body = b"h" + "é".encode()[:-1]  # ends in the middle of the "é"
+        client = self._iter_content_client(body)
+        self.assertEqual(["h", b"\xc3"], list(client.get("/", stream=True).iter_content(chunk_size=1)))
+
     def test_slow_redirect(self):
         s = self.get_client()
         url = "/redirect?url=/redirect&delay=0.5"
