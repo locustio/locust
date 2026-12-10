@@ -13,7 +13,7 @@ from .runners import LocalRunner, MasterRunner, Runner, WorkerRunner
 from .shape import LoadTestShape
 from .stats import RequestStats, StatsCSV
 from .user import User
-from .user.task import TaskHolder, TaskSet, filter_tasks_by_tags
+from .user.task import TaskHolder, TaskSet, filter_tasks_by_tags, is_markov_taskset
 from .web import WebUI
 
 RunnerType = TypeVar("RunnerType", bound=Runner)
@@ -278,7 +278,8 @@ class Environment:
             tasks_frontier = u.tasks
             while len(tasks_frontier) != 0:
                 t = tasks_frontier.pop()
-                if isinstance(t, TaskHolder):
+                # a MarkovTaskSet can't be flattened, its steps are reached by transitions and aren't listed in tasks
+                if isinstance(t, TaskHolder) and not is_markov_taskset(t):
                     tasks_frontier.extend(t.tasks)
                 elif callable(t):
                     if t not in user_tasks:
@@ -286,6 +287,9 @@ class Environment:
                 else:
                     raise ValueError("Unrecognized task type in user")
             u.tasks = user_tasks
+            # keep the tasks offered when editing a User in the web UI in sync
+            if self.available_user_tasks:
+                self.available_user_tasks[u.__name__] = user_tasks
 
     def _validate_user_class_name_uniqueness(self):
         # Validate there's no class with the same name but in different modules
