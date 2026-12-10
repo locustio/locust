@@ -44,6 +44,23 @@ def _kl_generator(users: Iterable[tuple[T, float]]) -> Generator[T | None]:
         heapreplace(heap, (kl_diff, x + 1.0, weight, name))
 
 
+def validate_dispatch_target(target_user_count: int, spawn_rate: float) -> None:
+    """
+    Raise a ValueError if a dispatch cycle cannot be started with these values.
+
+    The runners call this before they spawn the greenlet that ramps the users up, so that
+    Runner.start() rejects the values instead of failing in that greenlet.
+    """
+    if target_user_count < 0:
+        raise ValueError(f"target_user_count must be >= 0, got {target_user_count}")
+
+    if spawn_rate <= 0:
+        raise ValueError(f"spawn_rate must be > 0, got {spawn_rate}")
+
+    if not math.isfinite(spawn_rate):
+        raise ValueError(f"spawn_rate must be a finite number, got {spawn_rate}")
+
+
 class UsersDispatcher(Iterator):
     """
     Iterator that dispatches the users to the workers.
@@ -192,14 +209,7 @@ class UsersDispatcher(Iterator):
         :param spawn_rate: The spawn rate
         :param user_classes: The user classes to be used for the new dispatch
         """
-        if target_user_count < 0:
-            raise ValueError(f"target_user_count must be >= 0, got {target_user_count}")
-
-        if spawn_rate <= 0:
-            raise ValueError(f"spawn_rate must be > 0, got {spawn_rate}")
-
-        if not math.isfinite(spawn_rate):
-            raise ValueError(f"spawn_rate must be a finite number, got {spawn_rate}")
+        validate_dispatch_target(target_user_count, spawn_rate)
 
         if user_classes is not None and self._user_classes != sorted(user_classes, key=attrgetter("__name__")):
             self._user_classes = sorted(user_classes, key=attrgetter("__name__"))

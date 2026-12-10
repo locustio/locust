@@ -27,7 +27,7 @@ from gevent.event import Event
 from gevent.pool import Group
 
 from . import argument_parser
-from .dispatch import UsersDispatcher
+from .dispatch import UsersDispatcher, validate_dispatch_target
 from .exception import RPCError, RPCReceiveError, RPCSendError, StopTest
 from .log import get_logs, greenlet_exception_logger
 from .rpc import Message, rpc
@@ -488,9 +488,6 @@ class LocalRunner(Runner):
             self.environment._filter_tasks_by_tags()
             self.environment.events.test_start.fire(environment=self.environment)
 
-        if wait and user_count - self.user_count > spawn_rate:
-            raise ValueError("wait is True but the amount of users to add is greater than the spawn rate")
-
         for user_class in self.user_classes:
             if self.environment.host:
                 user_class.host = self.environment.host
@@ -554,6 +551,12 @@ class LocalRunner(Runner):
             logger.warning(
                 "Your selected spawn rate is very high (>100), and this is known to sometimes cause issues. Do you really need to ramp up that fast?"
             )
+
+        # Validate before spawning: an invalid value used to raise inside the greenlet that
+        # ramps the users up, so the caller never saw the error and the test never started.
+        validate_dispatch_target(user_count, spawn_rate)
+        if wait and user_count - self.user_count > spawn_rate:
+            raise ValueError("wait is True but the amount of users to add is greater than the spawn rate")
 
         if self.spawning_greenlet:
             # kill existing spawning_greenlet before we start a new one
@@ -742,6 +745,8 @@ class MasterRunner(DistributedRunner):
     def start(
         self, user_count: int, spawn_rate: float, wait=False, user_classes: list[type[User]] | None = None
     ) -> None:
+        validate_dispatch_target(user_count, spawn_rate)
+
         self.spawning_completed = False
 
         self.target_user_count = user_count
