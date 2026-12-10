@@ -112,6 +112,9 @@ class Environment:
         self._remove_user_classes_with_weight_zero()
         self._validate_user_class_name_uniqueness()
         self._validate_shape_class_instance()
+        # Filter early so that the tasks offered by the class picker (and --config-users) are
+        # already limited to the ones that --tags/--exclude-tags allow.
+        self._filter_tasks_by_tags()
 
     def _create_runner(
         self,
@@ -226,15 +229,7 @@ class Environment:
         if worker_log_report.get("worker_id", None):
             self.worker_logs[worker_log_report.get("worker_id")] = worker_log_report.get("logs", [])
 
-    def _filter_tasks_by_tags(self) -> None:
-        """
-        Filter the tasks on all the user_classes recursively, according to the tags and
-        exclude_tags attributes
-        """
-        if getattr(self, "_tasks_filtered", False):
-            return  # only filter once
-        self._tasks_filtered = True
-
+    def _get_tag_filters(self) -> tuple[set[str] | None, set[str] | None]:
         if self.tags is not None:
             tags = set(self.tags)
         elif self.parsed_options and getattr(self.parsed_options, "tags", False):
@@ -249,8 +244,33 @@ class Environment:
         else:
             exclude_tags = None
 
+        return tags, exclude_tags
+
+    def _filter_tasks_by_tags(self) -> None:
+        """
+        Filter the tasks on all the user_classes recursively, according to the tags and
+        exclude_tags attributes
+        """
+        tags, exclude_tags = self._get_tag_filters()
+        if tags is None and exclude_tags is None:
+            return
+
+        if getattr(self, "_tasks_filtered", False):
+            return  # only filter once
+        if not self.user_classes:
+            return  # no user classes yet, leave the filtering to the runner
+        self._tasks_filtered = True
+
         for user_class in self.user_classes:
             filter_tasks_by_tags(user_class, tags, exclude_tags)
+            if self.available_user_tasks and user_class.__name__ in self.available_user_tasks:
+                # Keep the list offered by the task picker in line with the tag filtering, so that a
+                # task that the command line excluded cannot be picked in the UI (and then silently
+                # dropped again when the test starts).
+                tasks_left = set(user_class.tasks)
+                self.available_user_tasks[user_class.__name__] = [
+                    task for task in self.available_user_tasks[user_class.__name__] if task in tasks_left
+                ]
 
     def _remove_user_classes_with_weight_zero(self) -> None:
         """
