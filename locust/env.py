@@ -279,7 +279,7 @@ class Environment:
             while len(tasks_frontier) != 0:
                 t = tasks_frontier.pop()
                 # a MarkovTaskSet can't be flattened, its steps are reached by transitions and aren't listed in tasks
-                if isinstance(t, TaskHolder) and not is_markov_taskset(t):
+                if isinstance(t, TaskHolder) and not is_markov_taskset(t):  # type: ignore[arg-type]
                     tasks_frontier.extend(t.tasks)
                 elif callable(t):
                     if t not in user_tasks:
