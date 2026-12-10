@@ -337,6 +337,9 @@ class TestRequestStats(unittest.TestCase):
             ["50%", "95%", "99.9%", "99.99%", "100%"],
         )
 
+    def test_readable_percentiles_integer_endpoint(self):
+        self.assertEqual(get_readable_percentiles([0.95, 1]), ["95%", "100%"])
+
     def test_readable_percentiles_whole_number_with_float_error(self):
         # these are not exactly whole numbers when multiplied by 100 (e.g. 0.57 * 100 == 56.99999999999999)
         self.assertEqual(

@@ -149,7 +149,7 @@ def get_readable_percentiles(percentile_list: list[float]) -> list[str]:
     :return: The list of string representation for each percentile in 0%-100% view
     """
     # round before checking for a whole number, since e.g. 0.55 * 100 is 55.00000000000001
-    rounded_percentiles = [round(100 * percentile, 6) for percentile in percentile_list]
+    rounded_percentiles = [round(100.0 * percentile, 6) for percentile in percentile_list]
     return [f"{int(percentile) if percentile.is_integer() else percentile}%" for percentile in rounded_percentiles]
 
 
