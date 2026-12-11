@@ -1046,6 +1046,42 @@ class TestMasterWorkerRunners(LocustTestCase):
             "For some reason the master node's stats has not come in",
         )
 
+    def test_worker_connect_event_not_refired_on_stop(self) -> None:
+        class TestUser(User):
+            wait_time = constant(0.1)
+
+            @task
+            def noop(self):
+                pass
+
+        with mock.patch("locust.runners.WORKER_REPORT_INTERVAL", new=0.1):
+            master_env = Environment(user_classes=[TestUser])
+            worker_connect_events: list[str] = []
+            master_env.events.worker_connect.add_listener(lambda client_id: worker_connect_events.append(client_id))
+
+            master = master_env.create_master_runner("*", 0)
+            try:
+                sleep(0)
+                worker_env = Environment(user_classes=[TestUser])
+                worker = worker_env.create_worker_runner("127.0.0.1", master.server.port)
+
+                sleep(0.1)
+                self.assertEqual([worker.client_id], worker_connect_events)
+
+                master.start(2, spawn_rate=2)
+                sleep(0.2)
+                self.assertEqual(2, worker.user_count)
+
+                master.stop()
+                ts = time.time()
+                while len(master.clients.ready) != 1:
+                    self.assertLessEqual(time.time() - ts, 5, "Worker did not become ready after stop")
+                    sleep(0.05)
+
+                self.assertEqual([worker.client_id], worker_connect_events)
+            finally:
+                master.quit()
+
     def test_distributed_rebalanced_integration_run(self):
         """
         Full integration test that starts both a MasterRunner and three WorkerRunner instances
@@ -2357,6 +2393,33 @@ class TestMasterRunner(LocustRunnerTestCase):
 
             server.mocked_send(Message("quit", None, "zeh_fake_client3"))
             self.assertEqual(3, len(master.clients))
+
+    def test_worker_connect_event_only_fires_on_new_connection(self) -> None:
+        with mock.patch("locust.rpc.rpc.Server", mocked_rpc()) as server:
+            worker_connect_events: list[str] = []
+            self.environment.events.worker_connect.add_listener(
+                lambda client_id: worker_connect_events.append(client_id)
+            )
+            master = self.get_runner()
+
+            # Initial connection fires worker_connect
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            self.assertEqual(["fake_client1"], worker_connect_events)
+
+            # Duplicate client_ready (e.g. startup retry) does not re-fire worker_connect
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            self.assertEqual(["fake_client1"], worker_connect_events)
+
+            # Stopping a test and reporting ready again does not re-fire worker_connect
+            server.mocked_send(Message("client_stopped", None, "fake_client1"))
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            self.assertEqual(1, len(master.clients))
+            self.assertEqual(["fake_client1"], worker_connect_events)
+
+            # Quitting and reconnecting does fire worker_connect again
+            server.mocked_send(Message("quit", None, "fake_client1"))
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            self.assertEqual(["fake_client1", "fake_client1"], worker_connect_events)
 
     def test_worker_connect_with_special_versions(self):
         with mock.patch("locust.rpc.rpc.Server", mocked_rpc()) as server:
