@@ -231,9 +231,9 @@ class TestFastHttpSession(WebserverTestCase):
             stream=True,
         )
 
-    def _iter_content_client(self, body):
+    def _iter_content_client(self, body, content_type="text/plain; charset=utf-8"):
         def application(environ, start_response):
-            start_response("200 OK", [("Content-Type", "text/plain; charset=utf-8")])
+            start_response("200 OK", [("Content-Type", content_type)])
             return [body]
 
         server = WSGIServer(("127.0.0.1", 0), application, log=None)
@@ -247,15 +247,29 @@ class TestFastHttpSession(WebserverTestCase):
         # one byte per read: every multi-byte character is split between two reads
         self.assertEqual(list(body.decode("utf-8")), list(client.get("/", stream=True).iter_content(chunk_size=1)))
 
-    def test_iter_content_keeps_bytes_for_a_body_that_is_not_utf8(self):
-        body = b"\xff\xfe\x00binary"
+    def test_iter_content_replaces_a_character_split_between_reads_when_the_rest_is_invalid(self):
+        # the first byte of "é" is buffered by the decoder, then an invalid byte arrives
+        body = "é".encode()[:1] + b"\xff"
         client = self._iter_content_client(body)
-        self.assertEqual([body], list(client.get("/", stream=True).iter_content(chunk_size=1024)))
+        chunks = list(client.get("/", stream=True).iter_content(chunk_size=1))
+        self.assertEqual([str], [type(chunk) for chunk in chunks])
+        # nothing disappears: the same text comes out as decoding the whole body at once
+        self.assertEqual(body.decode("utf-8", errors="replace"), "".join(chunks))
 
-    def test_iter_content_returns_the_leftover_bytes_of_a_truncated_character(self):
-        body = b"h" + "é".encode()[:-1]  # ends in the middle of the "é"
+    def test_iter_content_replaces_a_character_the_body_ends_in_the_middle_of(self):
+        body = b"h" + "é".encode()[:-1]
         client = self._iter_content_client(body)
-        self.assertEqual(["h", b"\xc3"], list(client.get("/", stream=True).iter_content(chunk_size=1)))
+        self.assertEqual(["h", "\ufffd"], list(client.get("/", stream=True).iter_content(chunk_size=1)))
+
+    def test_iter_content_decodes_with_the_charset_the_response_declares(self):
+        body = "héllo".encode("latin-1")
+        client = self._iter_content_client(body, content_type="text/plain; charset=latin-1")
+        self.assertEqual("héllo", "".join(client.get("/", stream=True).iter_content(chunk_size=1)))
+
+    def test_iter_content_hands_over_bytes_for_a_charset_python_does_not_know(self):
+        body = b"\xe9"
+        client = self._iter_content_client(body, content_type="text/plain; charset=bogus-charset")
+        self.assertEqual([body], list(client.get("/", stream=True).iter_content(chunk_size=1024)))
 
     def test_slow_redirect(self):
         s = self.get_client()
