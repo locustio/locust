@@ -1,4 +1,4 @@
-from locust import User, events
+from locust import User
 
 import time
 from typing import Any
@@ -181,11 +181,10 @@ class QdrantUser(User):
         if self.vectors_config is not None:
             self.client.create_collection(vectors_config=self.vectors_config, **(self.collection_kwargs or {}))
 
-    @staticmethod
-    def _fire_event(request_type: str, name: str, result: dict[str, Any]):
+    def _fire_event(self, request_type: str, name: str, result: dict[str, Any]):
         """Emit a Locust request event from a Qdrant client result dict."""
         response_time = int(result.get("response_time", 0))
-        events.request.fire(
+        self.environment.events.request.fire(
             request_type=f"{request_type}",
             name=name,
             response_time=response_time,
