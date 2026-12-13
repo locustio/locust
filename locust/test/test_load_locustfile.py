@@ -6,6 +6,7 @@ from locust.user.users import PytestUser
 from locust.util.load_locustfile import is_user_class
 
 import os
+import sys
 import textwrap
 
 import gevent.pywsgi
@@ -66,6 +67,23 @@ class TestLoadLocustfile(LocustTestCase):
     def test_load_locust_file_with_a_dot_in_filename(self):
         with mock_locustfile(filename_prefix="mocked.locust.file") as mocked:
             _user_classes, _shape_classes = main.load_locustfile(mocked.file_path)
+
+    def test_load_locust_file_keeps_sys_path_entries_it_did_not_add(self):
+        content = "import sys\nsys.path.insert(0, 'added-by-locustfile')\n"
+        for directory_on_path in (False, True):
+            original_path = sys.path.copy()
+            with self.subTest(directory_on_path=directory_on_path), temporary_file(content) as file_path:
+                directory = os.path.dirname(file_path)
+                if directory_on_path:
+                    sys.path.append(directory)
+                try:
+                    main.load_locustfile(file_path)
+                    self.assertEqual(sys.path[0], "added-by-locustfile")
+                    self.assertEqual(sys.path.count(directory), int(directory_on_path))
+                    if directory_on_path:
+                        self.assertEqual(sys.path[-1], directory)
+                finally:
+                    sys.path[:] = original_path
 
     def test_return_docstring_and_user_classes(self):
         with mock_locustfile() as mocked:
