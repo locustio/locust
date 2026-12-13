@@ -19,7 +19,7 @@ import textwrap
 import tomllib
 from collections import OrderedDict
 from typing import Any, NamedTuple
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 
 import configargparse
@@ -34,6 +34,7 @@ version = locust.__version__
 
 
 DEFAULT_CONFIG_FILES = ("~/.locust.conf", "locust.conf", "pyproject.toml")
+MAX_LOCUSTFILE_REDIRECTS = 10
 
 
 # Clean up downloaded locustfile on exit
@@ -149,25 +150,32 @@ class LocustConfigParser(configargparse.ConfigFileParser):
         return configargparse.DefaultConfigFileParser().parse(stream)
 
 
-def parse_locustfile_paths(paths: list[str]) -> list[str]:
+def parse_locustfile_paths(paths: list[str], allow_insecure_download: bool = False) -> list[str]:
     """
     Returns a list of relative file paths.
 
     Args:
         paths (list[str]): paths taken from the -f command
+        allow_insecure_download (bool): allow downloading remote locustfiles over HTTP
 
     Returns:
         list[str]: Parsed locust file paths
     """
     # Parse each path and unpack the returned lists as a single list
-    return [parsed for path in paths for parsed in _parse_locustfile_path(path)]
+    return [
+        parsed
+        for path in paths
+        for parsed in _parse_locustfile_path(path, allow_insecure_download=allow_insecure_download)
+    ]
 
 
-def _parse_locustfile_path(path: str) -> list[str]:
+def _parse_locustfile_path(path: str, allow_insecure_download: bool = False) -> list[str]:
     parsed_paths = []
     if is_url(path):
         # Download the file and use the new path as locustfile
-        parsed_paths.append(download_locustfile_from_url(path))
+        parsed_paths.append(
+            download_locustfile_from_url(path, allow_insecure_download=allow_insecure_download)
+        )
     elif os.path.isdir(path):
         # Find all .py files in directory tree
         parsed_paths.extend(get_abspaths_in(path, extension=".py"))
@@ -185,27 +193,74 @@ def _parse_locustfile_path(path: str) -> list[str]:
     return parsed_paths
 
 
-def download_locustfile_from_url(url: str) -> str:
+def _validate_locustfile_url_scheme(url: str, allow_insecure_download: bool, is_redirect: bool = False) -> None:
+    scheme = urlparse(url).scheme.lower()
+    if scheme == "https":
+        return
+    if scheme == "http":
+        if not allow_insecure_download:
+            if is_redirect:
+                sys.stderr.write(
+                    f"Refusing to follow redirect to insecure HTTP locustfile URL: {url}. "
+                    "Pass --allow-insecure-locustfile-download to override.\n"
+                )
+            else:
+                sys.stderr.write(
+                    f"Refusing to download locustfile over insecure HTTP: {url}. "
+                    "Use HTTPS or pass --allow-insecure-locustfile-download to override.\n"
+                )
+            sys.exit(1)
+        sys.stderr.write(
+            f"WARNING: Downloading executable locustfile over insecure HTTP ({url}) "
+            "because --allow-insecure-locustfile-download is set.\n"
+        )
+        return
+
+    sys.stderr.write(f"Unsupported URL scheme '{scheme}' for locustfile: {url}\n")
+    sys.exit(1)
+
+
+def download_locustfile_from_url(url: str, allow_insecure_download: bool = False) -> str:
     """
     Attempt to download and save locustfile from url.
     Returns path to downloaded file.
     """
-    try:
-        response = requests.get(url)
-    except requests.exceptions.RequestException as e:
-        sys.stderr.write(f"Failed to get locustfile from: {url}. Exception: {e}")
-        sys.exit(1)
-    else:
+    current_url = url
+    _validate_locustfile_url_scheme(current_url, allow_insecure_download=allow_insecure_download, is_redirect=False)
+
+    response = None
+    for _ in range(MAX_LOCUSTFILE_REDIRECTS + 1):
         try:
-            # Check if response is valid python code
-            ast.parse(response.content)
-        except SyntaxError:
-            sys.stderr.write(
-                f"Failed to get locustfile from: {url}. Response was not valid python code: '{response.text[:100]}'"
-            )
+            response = requests.get(current_url, allow_redirects=False)
+        except requests.exceptions.RequestException as e:
+            sys.stderr.write(f"Failed to get locustfile from: {current_url}. Exception: {e}")
             sys.exit(1)
 
-    with open(os.path.join(tempfile.gettempdir(), urlparse(url).path.split("/")[-1]), "wb") as locustfile:
+        if (response.is_redirect or response.is_permanent_redirect) and "location" in response.headers:
+            next_url = urljoin(current_url, response.headers["location"])
+            _validate_locustfile_url_scheme(
+                next_url, allow_insecure_download=allow_insecure_download, is_redirect=True
+            )
+            current_url = next_url
+            continue
+        break
+    else:
+        sys.stderr.write(
+            f"Failed to get locustfile from: {url}. Too many redirects (max {MAX_LOCUSTFILE_REDIRECTS}).\n"
+        )
+        sys.exit(1)
+
+    try:
+        # Check if response is valid python code
+        ast.parse(response.content)
+    except SyntaxError:
+        sys.stderr.write(
+            f"Failed to get locustfile from: {current_url}. Response was not valid python code: '{response.text[:100]}'"
+        )
+        sys.exit(1)
+
+    filename = urlparse(current_url).path.split("/")[-1] or "locustfile.py"
+    with open(os.path.join(tempfile.gettempdir(), filename), "wb") as locustfile:
         locustfile.write(response.content)
 
     atexit.register(exit_handler, locustfile.name)
@@ -244,6 +299,14 @@ See documentation for more details, including how to set options using a file or
         default="locustfile.py",
         help="The Python file or module that contains your test, e.g. 'my_test.py'. Accepts multiple comma-separated .py files, a package name/directory or a url to a remote locustfile. Defaults to 'locustfile.py'.",
         env_var="LOCUST_LOCUSTFILE",
+    )
+
+    parser.add_argument(
+        "--allow-insecure-locustfile-download",
+        action="store_true",
+        default=False,
+        help="Allow downloading remote locustfiles over unencrypted HTTP (including HTTPS-to-HTTP redirects). Insecure: only use in trusted environments.",
+        env_var="LOCUST_ALLOW_INSECURE_LOCUSTFILE_DOWNLOAD",
     )
 
     parser.add_argument(
@@ -360,7 +423,10 @@ def get_locustfiles_locally(options):
     else:
         locustfile_list = [f.strip() for f in options.locustfile.split(",")]
 
-    return parse_locustfile_paths(locustfile_list)
+    return parse_locustfile_paths(
+        locustfile_list,
+        allow_insecure_download=getattr(options, "allow_insecure_locustfile_download", False),
+    )
 
 
 def parse_locustfiles_from_master(locustfile_sources) -> list[str]:
