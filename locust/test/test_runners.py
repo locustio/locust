@@ -161,6 +161,54 @@ class TestLocustRunner(LocustRunnerTestCase):
             str(assert_raises_context.exception),
         )
 
+    def test_start_rejects_an_invalid_spawn_rate(self):
+        class MyUser(User):
+            @task
+            def t(self):
+                pass
+
+        environment = Environment(user_classes=[MyUser])
+        runner = LocalRunner(environment)
+        started = []
+        environment.events.test_start.add_listener(lambda **kwargs: started.append(kwargs))
+
+        for spawn_rate in (0, 0.0, -1, float("nan"), float("inf")):
+            with self.subTest(spawn_rate=spawn_rate):
+                with self.assertRaisesRegex(ValueError, "spawn_rate must be"):
+                    runner.start(5, spawn_rate)
+                self.assertEqual(0, runner.user_count)
+                self.assertNotEqual(STATE_SPAWNING, runner.state)
+
+        # the values are rejected before the test starts, not inside the ramping greenlet
+        self.assertEqual([], started)
+        runner.quit()
+
+    def test_start_rejects_a_negative_user_count(self):
+        class MyUser(User):
+            @task
+            def t(self):
+                pass
+
+        environment = Environment(user_classes=[MyUser])
+        runner = LocalRunner(environment)
+        with self.assertRaisesRegex(ValueError, "target_user_count must be >= 0"):
+            runner.start(-1, 1)
+        self.assertEqual(0, runner.user_count)
+        runner.quit()
+
+    def test_start_with_wait_rejects_a_larger_ramp_than_the_spawn_rate(self):
+        class MyUser(User):
+            @task
+            def t(self):
+                pass
+
+        environment = Environment(user_classes=[MyUser])
+        runner = LocalRunner(environment)
+        with self.assertRaisesRegex(ValueError, "wait is True but the amount of users to add"):
+            runner.start(10, 1, wait=True)
+        self.assertEqual(0, runner.user_count)
+        runner.quit()
+
     def test_cpu_warning(self):
         _monitor_interval = runners.CPU_MONITOR_INTERVAL
         runners.CPU_MONITOR_INTERVAL = 0.1
