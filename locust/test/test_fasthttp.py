@@ -1205,6 +1205,23 @@ class TestFastHttpCatchResponse(WebserverTestCase):
         self.assertEqual(0, self.num_failures)
         self.assertEqual(1, self.num_success)
 
+    def test_rest_keeps_given_content_type_and_accept_in_any_case(self):
+        # header names are case-insensitive, so the defaults must not be added next to (and win over) the given headers
+        for headers in [
+            {"Content-Type": "text/xml", "Accept": "text/xml"},
+            {"content-type": "text/xml", "accept": "text/xml"},
+            {"CONTENT-TYPE": "text/xml", "ACCEPT": "text/xml"},
+            {"Content-type": "text/xml", "aCCEPT": "text/xml"},
+        ]:
+            with self.subTest(headers=headers):
+                with self.user.rest("POST", "/echo_headers", data="<a/>", headers=headers) as response:
+                    pass
+                # outside of the with-block, where rest() would turn a failed assertion into a failed request
+                self.assertEqual("text/xml", response.js["Content-Type"])
+                self.assertEqual("text/xml", response.js["Accept"])
+
+        self.assertEqual(0, self.num_failures)
+
 
 class TestFastHttpSsl(LocustTestCase):
     def setUp(self):
