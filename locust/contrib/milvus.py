@@ -5,7 +5,7 @@ import grpc.experimental.gevent as grpc_gevent
 
 grpc_gevent.init_gevent()
 
-from locust import User, events
+from locust import User
 
 import time
 from abc import ABC, abstractmethod
@@ -320,11 +320,10 @@ class MilvusUser(User):
         if schema is not None:
             self.client.create_collection(schema=schema, index_params=index_params, **kwargs)
 
-    @staticmethod
-    def _fire_event(request_type: str, name: str, result: dict[str, Any]):
+    def _fire_event(self, request_type: str, name: str, result: dict[str, Any]):
         """Emit a Locust request event from a Milvus client result dict."""
         response_time = int(result.get("response_time", 0))
-        events.request.fire(
+        self.environment.events.request.fire(
             request_type=f"{request_type}",
             name=name,
             response_time=response_time,
@@ -332,13 +331,12 @@ class MilvusUser(User):
             exception=result.get("exception"),
         )
 
-    @staticmethod
-    def _fire_recall_event(request_type: str, name: str, result: dict[str, Any]):
+    def _fire_recall_event(self, request_type: str, name: str, result: dict[str, Any]):
         """Emit a Locust request event for recall metric using recall value instead of response time."""
         recall_value = result.get("recall", 0.0)
         # Use recall value as response_time for metric display (scaled by 100 for better visualization) percentage
         response_time_as_recall = int(recall_value * 100)
-        events.request.fire(
+        self.environment.events.request.fire(
             request_type=f"{request_type}",
             name=name,
             response_time=response_time_as_recall,
