@@ -318,11 +318,24 @@ class WebUI:
                             else:
                                 value_as_list = request.form.getlist(key)
                             if all(isinstance(x, int) for x in parsed_options_value):
-                                parsed_options_dict[key] = list(map(int, value_as_list))
+                                try:
+                                    parsed_options_dict[key] = list(map(int, value_as_list))
+                                except ValueError:
+                                    err_msg = (
+                                        f"Invalid {key} value: {value!r} (must be a comma separated list of integers)"
+                                    )
+                                    logger.error(err_msg)
+                                    return jsonify({"success": False, "message": err_msg, "host": environment.host})
                             else:
                                 parsed_options_dict[key] = value_as_list
                         else:
-                            parsed_options_dict[key] = type(parsed_options_value)(value)
+                            try:
+                                parsed_options_dict[key] = type(parsed_options_value)(value)
+                            except ValueError:
+                                type_name = type(parsed_options_value).__name__
+                                err_msg = f"Invalid {key} value: {value!r} (must be a valid {type_name})"
+                                logger.error(err_msg)
+                                return jsonify({"success": False, "message": err_msg, "host": environment.host})
 
             if environment.shape_class and environment.runner is not None:
                 environment.runner.start_shape()
