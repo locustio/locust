@@ -676,6 +676,11 @@ class FastResponse(CompatResponse):
         """Returns True if :attr:`status_code` is between 100 and 399 and no error occurred, False if not."""
         return 100 <= self.status_code < 400 and getattr(self, "error", None) is None
 
+    @property
+    def reason(self) -> str | None:
+        """The reason phrase of the status line, such as "Not Found", as the server sent it. None if no response was received."""
+        return self._response.status_message if self._response is not None else None
+
     def _content(self):  # type: ignore
         if self.headers is None:
             return None
