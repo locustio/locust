@@ -270,7 +270,10 @@ def main():
                     for child_pid in children[:]:
                         while time.time() < start_time + 3:
                             try:
-                                _, child_status = os.waitpid(child_pid, os.WNOHANG)
+                                pid, child_status = os.waitpid(child_pid, os.WNOHANG)
+                                if pid == 0:  # WNOHANG returns (0, 0) while the child is still running
+                                    time.sleep(0.1)
+                                    continue
                                 children.remove(child_pid)
                                 child_exit_code = os.waitstatus_to_exitcode(child_status)
                                 exit_code = max(exit_code, child_exit_code)
