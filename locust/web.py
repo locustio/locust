@@ -365,6 +365,7 @@ class WebUI:
                 if self.userclass_picker_is_active:
                     response_data["user_classes"] = sorted(user_classes.keys())
 
+                request_stats.clear_cache()  # type: ignore[attr-defined]
                 return jsonify(response_data)
             else:
                 return jsonify({"success": False, "message": "No runner", "host": environment.host})
@@ -378,6 +379,7 @@ class WebUI:
             self._cancel_run_time_timer()
             if environment.runner is not None:
                 environment.runner.stop()
+            request_stats.clear_cache()  # type: ignore[attr-defined]
             return jsonify({"success": True, "message": "Test stopped"})
 
         @app_blueprint.route("/stats/reset", methods=["POST"])
@@ -387,6 +389,7 @@ class WebUI:
             if environment.runner is not None:
                 environment.runner.stats.reset_all()
                 environment.runner.exceptions = {}
+            request_stats.clear_cache()  # type: ignore[attr-defined]
             return "ok"
 
         @app_blueprint.route("/stats/report")

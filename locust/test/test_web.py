@@ -227,6 +227,18 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
         self.assertEqual(0, self.stats.get("/test", "GET").num_requests)
         self.assertEqual(0, self.stats.get("/test", "GET").num_failures)
 
+    def test_reset_stats_clears_the_cached_request_stats(self):
+        self.stats.log_request("GET", "/test", 120, 5612)
+        response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port)
+        self.assertEqual(1, response.json()["stats"][-1]["num_requests"])
+
+        response = requests.post("http://127.0.0.1:%i/stats/reset" % self.web_port)
+        self.assertEqual(200, response.status_code)
+
+        # /stats/requests is memoized, but a reset must be visible right away
+        response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port)
+        self.assertEqual(0, response.json()["stats"][-1]["num_requests"])
+
     def test_exceptions(self):
         try:
             raise Exception("A cool test exception")
