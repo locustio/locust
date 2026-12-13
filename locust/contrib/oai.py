@@ -7,8 +7,13 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager
 
-import httpx
 from openai import OpenAI  # dont forget to install openai
+
+try:
+    import httpx
+except ModuleNotFoundError:
+    # OpenAI SDK 3 installs httpx2 instead of httpx.
+    import httpx2 as httpx
 
 if not "OPENAI_API_KEY" in os.environ:
     raise Exception("You need to set OPENAI_API_KEY env var to use OpenAIUser")
