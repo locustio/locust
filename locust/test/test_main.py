@@ -1652,6 +1652,40 @@ class AnyUser(HttpUser):
                 tp.not_expect_any("Traceback")
 
     @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
+    def test_processes_master_waits_for_worker_children(self):
+        content = """
+import time
+from locust import User, task, constant, events, runners
+
+class AnyUser(User):
+    wait_time = constant(1)
+    @task
+    def my_task(self):
+        pass
+
+@events.quitting.add_listener
+def on_quitting(environment, **kw):
+    if isinstance(environment.runner, runners.WorkerRunner):
+        environment.process_exit_code = 3
+        time.sleep(2)  # a slow shutdown, but within the 3 s grace period the master gives its children
+"""
+        with mock_locustfile(content=content) as mocked:
+            with TestProcess(
+                f"locust -f {mocked.file_path} --processes 2 --headless -t 1",
+                sigint_on_exit=False,
+                join_timeout=10,
+            ) as tp:
+                tp.expect("All users spawned")
+                children = psutil.Process(tp.proc.pid).children()
+                self.assertEqual(len(children), 2, "unexpected number of child worker processes")
+                tp.proc.wait(10)
+                _, alive = psutil.wait_procs(children, timeout=0)
+                for p in alive:
+                    p.kill()
+                self.assertEqual(alive, [], "master exited before its worker processes did")
+                tp.expect("Bad response code from worker children: 3")
+
+    @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
     def test_processes_separate_worker(self):
         with mock_locustfile() as mocked:
             master_proc = TestProcess(
