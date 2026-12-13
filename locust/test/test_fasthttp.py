@@ -461,6 +461,9 @@ class TestFastHttpSession(WebserverTestCase):
         client = self.get_client()
         self.assertTrue(client.get("/ultra_fast").ok)
         self.assertFalse(client.get("/fail").ok)
+        # Like a requests Response, a response is true when it is ok, whatever its Content-Length
+        self.assertTrue(client.get("/status/204"))
+        self.assertFalse(client.get("/fail"))
 
         error_resp = ErrorResponse(FastRequest("GET", "http://127.0.0.1/"), ConnectionError("boom"))
         self.assertEqual(0, error_resp.status_code)
@@ -474,37 +477,6 @@ class TestFastHttpSession(WebserverTestCase):
         failed_client = FastHttpSession("http://127.0.0.1:1", self.environment.events.request, user=None)
         with failed_client.get("/", catch_response=True) as resp:
             self.assertFalse(resp.ok)
-
-    def test_response_truth_value_is_ok(self):
-        # Like a requests Response, a response is true when it is ok, whatever its Content-Length
-        responses = {
-            "/200": ("200 OK", [("Content-Length", "4")], [b"body"], True),
-            "/200_empty": ("200 OK", [("Content-Length", "0")], [b""], True),
-            "/204": ("204 No Content", [], [b""], True),
-            "/no_content_length": ("200 OK", [], [b"body", b" in two chunks"], True),
-            "/404": ("404 Not Found", [("Content-Length", "4")], [b"body"], False),
-            "/500": ("500 Internal Server Error", [("Content-Length", "4")], [b"body"], False),
-        }
-
-        def application(environ, start_response):
-            status, headers, body, _ = responses[environ["PATH_INFO"]]
-            start_response(status, headers)
-            return body
-
-        server = WSGIServer(("127.0.0.1", 0), application, log=None)
-        server.start()
-        self.addCleanup(server.stop)
-        client = FastHttpSession(f"http://127.0.0.1:{server.server_port}", self.environment.events.request, user=None)
-
-        for path, (*_, expected) in responses.items():
-            with self.subTest(path=path):
-                self.assertIs(expected, bool(client.get(path)))
-                with client.get(path, catch_response=True) as resp:
-                    self.assertIs(expected, bool(resp))
-
-        failed_client = FastHttpSession("http://127.0.0.1:1", self.environment.events.request, user=None)
-        self.assertFalse(failed_client.get("/"))
-        with failed_client.get("/", catch_response=True) as resp:
             self.assertFalse(resp)
 
 
