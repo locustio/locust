@@ -27,6 +27,12 @@ class NonMarkovTaskTransitionError(LocustError):
     pass
 
 
+class NoTransitionsError(LocustError):
+    """Raised when a task in a MarkovTaskSet has no transition with a positive weight."""
+
+    pass
+
+
 class MarkovTaskTagError(LocustError):
     """Raised when tags are used with Markov tasks, which is unsupported."""
 
@@ -183,6 +189,25 @@ def validate_transitions(tasks: list, class_dict: dict, classname: str):
                 )
 
 
+def validate_has_transitions(tasks: list, classname: str):
+    """
+    Validates that every Markov task has at least one transition with a positive weight.
+
+    A transition with a weight of 0 is never taken, so a task whose transitions all have such weights
+    would leave a user that reaches it without a next task.
+
+    :param tasks: List of Markov tasks to validate
+    :param classname: Name of the class being validated (for error messages)
+    :raises NoTransitionsError: If a task has no transition with a positive weight
+    """
+    for task in tasks:
+        if not to_weighted_list(task.transitions):
+            raise NoTransitionsError(
+                f"{classname}.{task.__name__} needs at least one transition with a weight above 0, "
+                + "otherwise a user that reaches it has no next task."
+            )
+
+
 def validate_no_unreachable_tasks(tasks: list, class_dict: dict, classname: str):
     """
     Checks for and warns about unreachable Markov tasks in a MarkovTaskSet.
@@ -266,6 +291,7 @@ def validate_markov_chain(tasks: list, class_dict: dict, classname: str):
     """
     validate_has_markov_tasks(tasks, classname)
     validate_transitions(tasks, class_dict, classname)
+    validate_has_transitions(tasks, classname)
     validate_no_unreachable_tasks(tasks, class_dict, classname)
     for task in tasks:
         validate_task_name(task)
