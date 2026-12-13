@@ -428,6 +428,18 @@ def positive_integer(string) -> int:
     return value
 
 
+def non_negative_int(string) -> int:
+    try:
+        value = int(string)
+    except ValueError:
+        raise configargparse.ArgumentTypeError(f"invalid int value: '{string}'")
+
+    if value < 0:
+        raise configargparse.ArgumentTypeError(f"Invalid number of users ({value}), must not be negative")
+
+    return value
+
+
 def gt_zero(t):
     def checker(value):
         v = t(value)
@@ -482,7 +494,7 @@ def setup_parser_arguments(parser):
     parser.add_argument(
         "-u",
         "--users",
-        type=int,
+        type=non_negative_int,
         metavar="<int>",
         dest="num_users",
         help="Peak number of concurrent Locust users. Primarily used together with --headless or --autostart. Can be changed during a test by keyboard inputs w, W (spawn 1, 10 users) and s, S (stop 1, 10 users)",

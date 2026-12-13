@@ -140,6 +140,19 @@ class TestArgumentParser(LocustTestCase):
                     with self.assertRaises(SystemExit):
                         get_parser(default_config_files=[]).parse_args(args=["-f", "locustfile.py", "-r", value])
 
+    def test_parse_options_rejects_negative_user_count(self):
+        """A negative -u reaches the users dispatcher, which raises and takes the test down with a traceback."""
+        for value in ["-1", "-100"]:
+            with self.subTest(value=value):
+                with mock.patch("sys.stderr", new=StringIO()):
+                    with self.assertRaises(SystemExit):
+                        get_parser(default_config_files=[]).parse_args(args=["-f", "locustfile.py", "-u", value])
+
+    def test_parse_options_accepts_zero_users(self):
+        """Starting with no users is allowed, e.g. to ramp up from the web UI."""
+        options = get_parser(default_config_files=[]).parse_args(args=["-f", "locustfile.py", "-u", "0"])
+        self.assertEqual(0, options.num_users)
+
     def test_parse_options_from_env(self):
         os.environ["LOCUST_LOCUSTFILE"] = "locustfile.py"
         os.environ["LOCUST_USERS"] = "100"
