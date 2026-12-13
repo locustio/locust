@@ -1,8 +1,11 @@
+from locust.util.flags import FALSY_VALUES, env_flag
 from locust.util.rounding import proper_round
 from locust.util.timespan import parse_timespan
 from locust.util.url import is_url
 
+import os
 import unittest
+from unittest import mock
 
 
 class TestParseTimespan(unittest.TestCase):
@@ -54,3 +57,27 @@ class TestRounding(unittest.TestCase):
         self.assertEqual(1.0, proper_round(1, 2))
         self.assertEqual(5.0, proper_round(5, 2))
         self.assertEqual(9.0, proper_round(9, 2))
+
+
+class TestEnvFlag(unittest.TestCase):
+    """On/off spelling for the environment variables read before the option parser runs."""
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_unset_is_off(self):
+        self.assertFalse(env_flag("LOCUST_SKIP_MONKEY_PATCH"))
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_falsy_values_are_off(self):
+        for value in FALSY_VALUES:
+            with self.subTest(value=value):
+                os.environ["LOCUST_TEST_FLAG"] = value
+                self.assertFalse(env_flag("LOCUST_TEST_FLAG"))
+
+    @mock.patch.dict(os.environ, {}, clear=True)
+    def test_other_values_are_on(self):
+        # LOCUST_SKIP_MONKEY_PATCH=1 is what the documentation tells people to set,
+        # and a variable that is only set to switch a feature on may hold anything.
+        for value in ("1", "true", "TRUE", "Yes", "on", "please"):
+            with self.subTest(value=value):
+                os.environ["LOCUST_TEST_FLAG"] = value
+                self.assertTrue(env_flag("LOCUST_TEST_FLAG"))
