@@ -288,21 +288,29 @@ class FastHttpSession:
             headers["Authorization"] = _construct_basic_auth_str(auth[0], auth[1])
         elif self.auth_header:
             headers["Authorization"] = self.auth_header
-        if "Accept-Encoding" not in headers and "accept-encoding" not in headers:
+        # header names are case-insensitive, and a header given here or in default_headers
+        # must win over the ones added below, like in HttpSession
+        given_headers = {key.lower() for key in headers}
+        default_headers = self.client.default_headers
+
+        def is_set(header: str) -> bool:
+            return header in given_headers or header in default_headers
+
+        if not is_set("accept-encoding"):
             headers["Accept-Encoding"] = "gzip, deflate, br"
 
         if not data and json is not None:
             data = unshadowed_json.dumps(json)
-            if "Content-Type" not in headers and "content-type" not in headers:
+            if not is_set("content-type"):
                 headers["Content-Type"] = "application/json"
-            if "Accept" not in headers and "accept" not in headers:
+            if not is_set("accept"):
                 headers["Accept"] = "application/json"
 
         if isinstance(data, (Mapping, list, tuple)) and not files:
             # geventhttpclient would send a list value as its repr ("arg=['a', 'b']") and a None value
             # as "None", and fails on a list of pairs, so encode the form here
             data = _encode_form(data)
-            if "Content-Type" not in headers and "content-type" not in headers:
+            if not is_set("content-type"):
                 headers["Content-Type"] = "application/x-www-form-urlencoded; charset=utf-8"
 
         if not allow_redirects:
