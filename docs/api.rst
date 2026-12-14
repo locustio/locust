@@ -13,7 +13,7 @@ HttpUser class
 ================
 
 .. autoclass:: locust.HttpUser
-    :members: wait_time, tasks, client, abstract, rest, rest_
+    :members: wait_time, tasks, client, abstract, rest, rest_, pool_manager
 
 HttpSession class
 =================
@@ -77,7 +77,7 @@ QdrantUser class
     :noindex:
 
 DNSUser class
-==========
+=============
 
 .. autoclass:: locust.contrib.dns.DNSUser
     :members: client

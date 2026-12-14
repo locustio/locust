@@ -276,7 +276,7 @@ The built-in ``--csv`` flag exports only **aggregated** statistics. For post-run
         def index(self):
             self.client.get("/")
 
-This writes one CSV row per completed request with columns: ``timestamp``, ``request_type``, ``name``, ``response_time_ms``, ``response_length``, ``status_code``, and ``exception``. The logger works with any protocol (HTTP, WebSocket, gRPC, custom) and closes automatically on shutdown. See :mod:`locust.contrib.csv_request_logger` for full API documentation.
+This writes one CSV row per completed request with columns: ``timestamp``, ``request_type``, ``name``, ``response_time_ms``, ``response_length``, ``status_code``, and ``exception``. The logger works with any protocol (HTTP, WebSocket, gRPC, custom) and closes automatically on shutdown. See :class:`locust.contrib.csv_request_logger.CsvRequestLogger` for full API documentation.
 
 
 More examples
