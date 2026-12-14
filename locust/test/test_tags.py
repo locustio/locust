@@ -438,3 +438,65 @@ class TestTags(LocustTestCase):
 
         self.assertListEqual(MyUser.tasks, [MyTaskSet])
         self.assertListEqual(MyUser.tasks[0].tasks, [MyTaskSet.not_excluded, MyTaskSet.dont_exclude_this_either])
+
+    def test_available_user_tasks_filtered_by_tags(self):
+        class MyUser(User):
+            @tag("include this")
+            @task
+            def included(self):
+                pass
+
+            @tag("dont include this")
+            @task
+            def not_included(self):
+                pass
+
+        env = Environment(
+            user_classes=[MyUser],
+            tags=["include this"],
+            available_user_tasks={"MyUser": list(MyUser.tasks)},
+        )
+
+        # the task picker must not offer a task that --tags excludes, otherwise picking it in the
+        # UI would leave the User with no tasks at all when the test starts
+        self.assertListEqual(MyUser.tasks, [MyUser.included])
+        self.assertListEqual(env.available_user_tasks["MyUser"], [MyUser.included])
+
+    def test_available_user_tasks_filtered_by_exclude_tags(self):
+        class MyUser(User):
+            @tag("exclude this")
+            @task
+            def excluded(self):
+                pass
+
+            @task
+            def not_excluded(self):
+                pass
+
+        env = Environment(
+            user_classes=[MyUser],
+            exclude_tags=["exclude this"],
+            available_user_tasks={"MyUser": list(MyUser.tasks)},
+        )
+
+        self.assertListEqual(MyUser.tasks, [MyUser.not_excluded])
+        self.assertListEqual(env.available_user_tasks["MyUser"], [MyUser.not_excluded])
+
+    def test_available_user_tasks_untouched_without_tags(self):
+        class MyUser(User):
+            @tag("tag1")
+            @task
+            def tagged(self):
+                pass
+
+            @task
+            def untagged(self):
+                pass
+
+        env = Environment(
+            user_classes=[MyUser],
+            available_user_tasks={"MyUser": list(MyUser.tasks)},
+        )
+
+        self.assertListEqual(MyUser.tasks, [MyUser.tagged, MyUser.untagged])
+        self.assertListEqual(env.available_user_tasks["MyUser"], [MyUser.tagged, MyUser.untagged])
