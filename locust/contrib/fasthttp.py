@@ -553,6 +553,18 @@ class _StreamDecompressor:
         return self._zlib.flush() if self._zlib is not None else b""
 
 
+def _declared_charset(headers: Headers | None) -> str:
+    """The charset a response declares in its Content-Type header, UTF-8 when it declares none."""
+    content_type = ""
+    if headers is not None:
+        try:
+            content_type = headers.getlist("content-type")[0]
+        except IndexError:
+            pass
+    match = re.search(r"charset=([^\s;]+)", content_type, re.IGNORECASE)
+    return match.group(1).strip("'\"") if match else "utf-8"
+
+
 class FastResponse(CompatResponse):
     headers: Headers | None = None  # type: ignore
     """Dict like object containing the response headers"""
@@ -629,6 +641,11 @@ class FastResponse(CompatResponse):
 
         Like ``requests``, a gzip, deflate or br encoded body is decompressed first.
         The session asks for these encodings by default.
+
+        With ``decode_content``, the chunks are decoded with the charset the response declares,
+        or UTF-8 when it declares none, replacing the bytes that are not valid in that charset,
+        the way ``requests`` decodes streamed content. A charset python does not know is not
+        decoded, so the chunks are handed over as bytes.
         """
         if not self._response:
             raise LocustError("Cannot iterate content on a response without _response attribute")
@@ -639,14 +656,21 @@ class FastResponse(CompatResponse):
             content_encoding = "identity"
         decompressor = _StreamDecompressor(content_encoding)
 
+        # Decode across reads, so a multi-byte character that is split between two of them is
+        # decoded as one character instead of two undecodable bytes, and replace the bytes that
+        # are not valid in the charset instead of failing on the chunk they happen to be in.
+        decoder = None
+        if decode_content:
+            try:
+                decoder = getincrementaldecoder(_declared_charset(self.headers))(errors="replace")
+            except LookupError:
+                # python does not know this charset: hand the bytes over as they are
+                decoder = None
+
         def decoded(chunk: bytes) -> str | bytes:
-            if decode_content:
-                try:
-                    return chunk.decode("utf-8")
-                except UnicodeDecodeError:
-                    # If decoding fails, preserve the data in byte format.
-                    pass
-            return chunk
+            if decoder is None:
+                return chunk
+            return decoder.decode(chunk)
 
         while True:
             try:
@@ -655,13 +679,19 @@ class FastResponse(CompatResponse):
                     break
 
                 chunk = decompressor.decompress(chunk)
-                if chunk:
-                    yield decoded(chunk)
+                if chunk and (decoded_chunk := decoded(chunk)):
+                    yield decoded_chunk
             except (HTTPConnectionClosed, ConnectionError):
                 break
 
         if tail := decompressor.flush():
-            yield decoded(tail)
+            if decoded_tail := decoded(tail):
+                yield decoded_tail
+
+        if decoder is not None:
+            # A character that the body ends in the middle of is replaced here too
+            if final_chunk := decoder.decode(b"", final=True):
+                yield final_chunk
 
     @property
     def status_code(self) -> int:
