@@ -71,9 +71,9 @@ def load_locustfile(path) -> tuple[dict[str, type[User]], list[LoadTestShape]]:
     loader.exec_module(imported)
 
     # Remove directory from path if we added it ourselves (just to be neat)
-    # by value, since the locustfile may have inserted entries in front of it
-    if added_to_path and directory in sys.path:
-        sys.path.remove(directory)
+    # unless the locustfile put something in front of it
+    if added_to_path and sys.path[0] == directory:
+        del sys.path[0]
     # Put back in original index if we moved it
     if index is not None and directory in sys.path:
         added_in_front = sys.path.index(directory)

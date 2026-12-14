@@ -79,7 +79,8 @@ class TestLoadLocustfile(LocustTestCase):
                 try:
                     main.load_locustfile(file_path)
                     self.assertEqual(sys.path[0], "added-by-locustfile")
-                    self.assertEqual(sys.path.count(directory), int(directory_on_path))
+                    # still there if something was put in front of it, so imports from it keep working
+                    self.assertEqual(sys.path.count(directory), 1)
                     if directory_on_path:
                         self.assertEqual(sys.path[-1], directory)
                 finally:
