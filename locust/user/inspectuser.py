@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 from collections import defaultdict
+from functools import partial
 from json import dumps
 
 from ..dispatch import _kl_generator
@@ -78,9 +79,17 @@ def _get_task_ratio(tasks, total, parent_ratio):
 
     task_dict = {}
     for t, r in ratio_percent.items():
-        d = {"ratio": r}
+        # different tasks can share a name (e.g. two lambdas), so add up their ratios
+        d = task_dict.setdefault(_get_task_name(t), {"ratio": 0})
+        d["ratio"] += r
         if inspect.isclass(t) and issubclass(t, TaskSet):
             d["tasks"] = _get_task_ratio(t.tasks, total, r)
-        task_dict[t.__name__] = d
 
     return task_dict
+
+
+def _get_task_name(task) -> str:
+    # any callable can be a task, but not all of them have a __name__ (e.g. functools.partial)
+    while isinstance(task, partial):
+        task = task.func
+    return getattr(task, "__name__", type(task).__name__)

@@ -4,6 +4,7 @@ from locust.user import TaskSet, User, task
 from locust.user.inspectuser import _calc_distribution, _get_task_ratio, get_ratio
 
 import unittest
+from functools import partial
 
 
 class TestTaskRatio(unittest.TestCase):
@@ -93,6 +94,32 @@ class TestTaskRatio(unittest.TestCase):
             + likely["task1"]["ratio"]
             + likely["task3"]["ratio"]
             == 1
+        )
+
+    def test_task_ratio_tasks_without_unique_name(self):
+        def visit(user, page):
+            pass
+
+        class Visit:
+            def __call__(self, user):
+                pass
+
+        class MyUser(User):
+            tasks = {
+                partial(visit, page="home"): 1,
+                partial(visit, page="cart"): 1,
+                Visit(): 1,
+                (lambda user: None): 3,
+                (lambda user: None): 2,
+            }
+
+        self.assertEqual(
+            {
+                "visit": {"ratio": 0.25},
+                "Visit": {"ratio": 0.125},
+                "<lambda>": {"ratio": 0.625},
+            },
+            _get_task_ratio(MyUser.tasks, True, 1.0),
         )
 
     def test_user_distribution_matches_dispatcher(self):
