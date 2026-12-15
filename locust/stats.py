@@ -861,7 +861,8 @@ def print_stats_json(stats: RequestStats) -> None:
 
 
 def save_stats_json(stats: RequestStats, filename: str) -> None:
-    with open(f"{filename}.json", "w") as file:
+    path = filename if filename.endswith(".json") else f"{filename}.json"
+    with open(path, "w") as file:
         json.dump(_serialize_stats_for_json(stats), file, indent=4)
 
 
