@@ -362,6 +362,20 @@ class ResponseContextManager(Response):
         elif isinstance(self._manual_result, Exception):
             raise self._manual_result
 
+    @property
+    def ok(self) -> bool:
+        """Whether the response should be considered ok.
+
+        Takes explicit failure()/success() calls into account, unlike
+        :attr:`requests.Response.ok`, which would let the manual failure
+        propagate out of ``raise_for_status`` instead of returning False.
+        """
+        if isinstance(self._manual_result, Exception):
+            return False
+        if self._manual_result is True:
+            return True
+        return super().ok
+
     def __init__(self, error: RequestException):
         """
         Direct instantiation is only used for errors caught when trying to send the request
