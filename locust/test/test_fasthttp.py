@@ -461,6 +461,9 @@ class TestFastHttpSession(WebserverTestCase):
         client = self.get_client()
         self.assertTrue(client.get("/ultra_fast").ok)
         self.assertFalse(client.get("/fail").ok)
+        # Like a requests Response, a response is true when it is ok, whatever its Content-Length
+        self.assertTrue(client.get("/status/204"))
+        self.assertFalse(client.get("/fail"))
 
         error_resp = ErrorResponse(FastRequest("GET", "http://127.0.0.1/"), ConnectionError("boom"))
         self.assertEqual(0, error_resp.status_code)
@@ -474,6 +477,7 @@ class TestFastHttpSession(WebserverTestCase):
         failed_client = FastHttpSession("http://127.0.0.1:1", self.environment.events.request, user=None)
         with failed_client.get("/", catch_response=True) as resp:
             self.assertFalse(resp.ok)
+            self.assertFalse(resp)
 
 
 class TestRequestStatsWithWebserver(WebserverTestCase):
