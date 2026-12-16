@@ -97,9 +97,7 @@ def worker_ready_additional_wait() -> float:
     except ValueError:
         seconds = math.nan
     if not math.isfinite(seconds):
-        raise ValueError(
-            f"LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP={value!r} is not a number of seconds"
-        )
+        raise ValueError(f"LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP={value!r} is not a number of seconds")
     return seconds
 
 
