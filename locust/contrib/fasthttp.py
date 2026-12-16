@@ -13,7 +13,7 @@ import time
 import zlib
 from base64 import b64encode
 from codecs import getincrementaldecoder
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from http.cookiejar import CookieJar
 from ssl import SSLError
@@ -109,13 +109,15 @@ def _latin1_str(value):
     return value.decode("latin-1") if isinstance(value, bytes) else value
 
 
-def _decode_header_bytes(headers: Mapping) -> Mapping:
+def _decode_header_bytes(headers: Mapping | Iterable[tuple]) -> Mapping | list[tuple]:
     """Decode the header names and values given as bytes, which requests accepts, as latin-1. geventhttpclient
     encodes the request head as latin-1, so the same bytes are sent, but it would send a bytes value as its repr
-    ("b'value'") and fails on a bytes name. Headers without bytes are returned as they are."""
-    if not any(isinstance(key, bytes) or isinstance(value, bytes) for key, value in headers.items()):
-        return headers
-    return {_latin1_str(key): _latin1_str(value) for key, value in headers.items()}
+    ("b'value'") and fails on a bytes name. Like requests, take a mapping or a sequence of (name, value) pairs.
+    Headers without bytes are returned as they are, pairs as a list."""
+    pairs = list(headers.items()) if isinstance(headers, Mapping) else list(headers)
+    if not any(isinstance(key, bytes) or isinstance(value, bytes) for key, value in pairs):
+        return headers if isinstance(headers, Mapping) else pairs
+    return {_latin1_str(key): _latin1_str(value) for key, value in pairs}
 
 
 def insecure_ssl_context_factory():

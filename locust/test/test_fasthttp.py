@@ -685,6 +685,29 @@ class TestFastHttpUserClass(WebserverTestCase):
                 self.assertEqual(expected, r.text)
                 self.assertEqual(expected, r.request.headers.get("X-Header-Test"))
 
+    def test_client_request_headers_given_as_pairs(self):
+        class MyUser(FastHttpUser):
+            host = "http://127.0.0.1:%i" % self.port
+
+        locust = MyUser(self.environment)
+        for headers in [[("X-Header-Test", "hello")], [(b"X-Header-Test", b"hello")]]:
+            with self.subTest(headers=headers):
+                r = locust.client.get("/request_header_test", headers=headers)
+                self.assertEqual(200, r.status_code)
+                self.assertEqual("hello", r.text)
+
+    def test_default_headers_given_as_pairs(self):
+        for default_headers in [[("X-Header-Test", "hello")], [(b"X-Header-Test", b"hello")]]:
+            with self.subTest(default_headers=default_headers):
+
+                class MyUser(FastHttpUser):
+                    host = "http://127.0.0.1:%i" % self.port
+
+                MyUser.default_headers = default_headers
+                r = MyUser(self.environment).client.get("/request_header_test")
+                self.assertEqual(200, r.status_code)
+                self.assertEqual("hello", r.text)
+
     def test_client_request_headers_given_as_bytes_are_not_modified(self):
         class MyUser(FastHttpUser):
             host = "http://127.0.0.1:%i" % self.port
