@@ -1094,6 +1094,16 @@ class TestFastHttpCatchResponse(WebserverTestCase):
         self.assertEqual(0, self.num_failures)
         self.assertEqual(1, self.num_success)
 
+    def test_ok_reflects_manual_result(self):
+        with self.user.client.get("/ultra_fast", catch_response=True) as response:
+            self.assertTrue(response.ok)
+            response.failure("Haha!")
+            self.assertFalse(response.ok)
+        with self.user.client.get("/fail", catch_response=True) as response:
+            self.assertFalse(response.ok)
+            response.success()
+            self.assertTrue(response.ok)
+
     def test_catch_response_allow_404(self):
         with self.user.client.get("/does/not/exist", catch_response=True) as response:
             self.assertEqual(404, response.status_code)
