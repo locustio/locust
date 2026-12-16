@@ -3739,13 +3739,15 @@ class TestWorkerRunner(LocustTestCase):
     def test_unusable_additional_wait_fails_at_startup(self):
         # The value is read once when the worker starts, so an unusable one stops the
         # worker right away instead of being silently ignored for the rest of the process.
-        with (
-            patch_env("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", "5 seconds"),
-            mock.patch("locust.rpc.rpc.Client", mocked_rpc()) as client,
-            self.assertRaises(ValueError) as raised,
-        ):
-            self.get_runner(client=client, environment=Environment())
-        self.assertIn("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", str(raised.exception))
+        for value in ("5 seconds", "inf", "-inf", "nan"):
+            with self.subTest(value=value):
+                with (
+                    patch_env("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", value),
+                    mock.patch("locust.rpc.rpc.Client", mocked_rpc()) as client,
+                    self.assertRaises(ValueError) as raised,
+                ):
+                    self.get_runner(client=client, environment=Environment())
+                self.assertIn("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", str(raised.exception))
 
     def test_spawn_message_builds_default_args_once(self):
         # Building the default args parses the whole argument parser, which blocks

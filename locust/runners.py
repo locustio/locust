@@ -6,6 +6,7 @@ import functools
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import socket
@@ -92,11 +93,14 @@ def worker_ready_additional_wait() -> float:
     if not value:
         return 0.0
     try:
-        return float(value)
+        seconds = float(value)
     except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds):
         raise ValueError(
             f"LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP={value!r} is not a number of seconds"
-        ) from None
+        )
+    return seconds
 
 
 class ExceptionDict(TypedDict):
