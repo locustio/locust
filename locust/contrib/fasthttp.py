@@ -554,6 +554,9 @@ class _StreamDecompressor:
 
 
 class FastResponse(CompatResponse):
+    """Like a requests Response, a FastResponse is true when it is ``ok``, so ``if response:`` is false for a status
+    of 400 or more and for a connection error."""
+
     headers: Headers | None = None  # type: ignore
     """Dict like object containing the response headers"""
 
