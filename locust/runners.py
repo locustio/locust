@@ -6,6 +6,7 @@ import functools
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import socket
@@ -81,6 +82,25 @@ def locust_exception_handler(environment: Environment):
     return handler
 
 
+def worker_ready_additional_wait() -> float:
+    """
+    Value of LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP, in seconds.
+
+    Read once when the worker starts, so a value that is not a number of seconds fails
+    the worker right away instead of being silently ignored during a run.
+    """
+    value = os.getenv("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", "")
+    if not value:
+        return 0.0
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds):
+        raise ValueError(f"LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP={value!r} is not a number of seconds")
+    return seconds
+
+
 class ExceptionDict(TypedDict):
     count: int
     msg: str
@@ -145,7 +165,7 @@ class Runner:
 
     def __del__(self) -> None:
         # don't leave any stray greenlets if runner is removed
-        if self.greenlet and len(self.greenlet) > 0:
+        if getattr(self, "greenlet", None) and len(self.greenlet) > 0:
             self.greenlet.kill(block=False)
 
     @property
@@ -1246,6 +1266,7 @@ class WorkerRunner(DistributedRunner):
         :param master_host: Host/IP to use for connection to the master
         :param master_port: Port to use for connecting to the master
         """
+        self.worker_ready_additional_wait = worker_ready_additional_wait()
         super().__init__(environment)
         self.retry = 0
         self.connected = False
@@ -1432,7 +1453,7 @@ class WorkerRunner(DistributedRunner):
                 self.client.send(Message("client_stopped", None, self.client_id))
                 # +additional_wait is just a small buffer to account for the random network latencies and/or other
                 # random delays inherent to distributed systems.
-                additional_wait = int(os.getenv("LOCUST_WORKER_ADDITIONAL_WAIT_BEFORE_READY_AFTER_STOP", 0))
+                additional_wait = self.worker_ready_additional_wait
                 gevent.sleep(self.environment.stop_timeout + additional_wait)
                 self.client.send(Message("client_ready", __version__, self.client_id))
                 self.worker_state = STATE_INIT
