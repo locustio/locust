@@ -602,13 +602,16 @@ class StatsEntry:
         window of (approximately) the last 10 seconds (specified by CURRENT_RESPONSE_TIME_PERCENTILE_WINDOW)
         when calculating this.
         """
+        values = self._get_current_response_time_percentiles([percent], int(time.time()))
+        return values[0] if values is not None else None
+
+    def _get_current_response_time_percentiles(self, percentiles: list[float], t: int) -> list[int] | None:
         if not self.use_response_times_cache:
             raise ValueError(
                 "StatsEntry.use_response_times_cache must be set to True to calculate the _current_ response time percentile"
             )
         # First, we want to determine which of the cached response_times dicts we should
         # use to get response_times for approximately 10 seconds ago.
-        t = int(time.time())
         # Since we can't be sure that the cache contains an entry for every second.
         # We'll construct a list of timestamps which we consider acceptable keys to be used
         # when trying to fetch the cached response_times. We construct this list in such a way
@@ -635,14 +638,15 @@ class StatsEntry:
             num_requests_in_window = (self.num_requests - self.num_none_requests) - (
                 cached.num_requests - cached.num_none_requests
             )
-            percentile = calculate_response_time_percentile(
-                diff_response_time_dicts(self.response_times, cached.response_times),
-                num_requests_in_window,
-                percent,
-            )
-            # The window's own min and max aren't tracked, but its percentiles can't lie outside
-            # the overall ones. A window without requests keeps its 0.
-            return self._within_min_max_response_time(percentile) if num_requests_in_window > 0 else percentile
+            if not num_requests_in_window:
+                return [0] * len(percentiles)
+            response_times = diff_response_time_dicts(self.response_times, cached.response_times)
+            return [
+                self._within_min_max_response_time(
+                    calculate_response_time_percentile(response_times, num_requests_in_window, p)
+                )
+                for p in percentiles
+            ]
         # if time was not in response times cache window
         return None
 
@@ -1026,13 +1030,13 @@ class StatsCSV:
             "Nodes",
         ]
 
-    def _percentile_fields(self, stats_entry: StatsEntry, use_current: bool = False) -> list[str] | list[int]:
+    def _percentile_fields(self, stats_entry: StatsEntry, timestamp: int | None = None) -> list[str] | list[int]:
         if not stats_entry.num_requests:
             return self.percentiles_na
-        elif use_current and stats_entry.use_response_times_cache:
-            return [int(stats_entry.get_current_response_time_percentile(x) or 0) for x in self.percentiles_to_report]
-        else:
-            return [int(stats_entry.get_response_time_percentile(x) or 0) for x in self.percentiles_to_report]
+        if timestamp is not None and stats_entry.use_response_times_cache:
+            values = stats_entry._get_current_response_time_percentiles(self.percentiles_to_report, timestamp)
+            return [int(value) for value in values] if values is not None else [0] * len(self.percentiles_to_report)
+        return [int(stats_entry.get_response_time_percentile(x) or 0) for x in self.percentiles_to_report]
 
     def requests_csv(self, csv_writer: CSVWriter) -> None:
         """Write requests csv with header and data rows."""
@@ -1220,7 +1224,7 @@ class StatsCSVFileWriter(StatsCSV):
                         f"{stats_entry.current_rps:2f}",
                         f"{stats_entry.current_fail_per_sec:2f}",
                     ),
-                    self._percentile_fields(stats_entry, use_current=self.full_history),
+                    self._percentile_fields(stats_entry, timestamp if self.full_history else None),
                     (
                         stats_entry.num_requests,
                         stats_entry.num_failures,
