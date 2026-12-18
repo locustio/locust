@@ -3428,6 +3428,31 @@ class TestAddWorker(unittest.TestCase):
         self.assertEqual(_user_count_on_worker(dispatched_users, worker_nodes[1].id), 3)
         self.assertEqual(_user_count_on_worker(dispatched_users, worker_nodes[2].id), 4)
 
+    def test_dispatch_in_progress_is_reset_after_worker_joins_a_finished_ramp_up(self):
+        class User1(User):
+            weight = 1
+
+        worker_nodes = [WorkerNode("hostname1_worker1"), WorkerNode("hostname1_worker2")]
+
+        users_dispatcher = UsersDispatcher(worker_nodes=[worker_nodes[0]], user_classes=[User1])
+        users_dispatcher.new_dispatch(target_user_count=4, spawn_rate=4)
+        users_dispatcher._wait_between_dispatch = 0
+
+        list(users_dispatcher)
+        self.assertFalse(users_dispatcher.dispatch_in_progress)
+
+        # A worker joins the running test. The runner starts a new dispatch with the same target.
+        users_dispatcher.add_worker(worker_nodes[1])
+        users_dispatcher.new_dispatch(target_user_count=4, spawn_rate=4)
+        dispatched_users = next(users_dispatcher)
+        self.assertDictEqual(_aggregate_dispatched_users(dispatched_users), {"User1": 4})
+        self.assertEqual(_user_count_on_worker(dispatched_users, worker_nodes[0].id), 2)
+        self.assertEqual(_user_count_on_worker(dispatched_users, worker_nodes[1].id), 2)
+        list(users_dispatcher)
+
+        # The re-balance is over, so a worker that quits must be able to trigger a new dispatch.
+        self.assertFalse(users_dispatcher.dispatch_in_progress)
+
 
 class TestRampUpUsersFromZeroWithFixed(unittest.TestCase):
     class RampUpCase:
