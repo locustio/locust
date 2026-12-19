@@ -5,7 +5,7 @@ from locust import LoadTestShape, constant, stats
 from locust.argument_parser import get_parser
 from locust.env import Environment
 from locust.log import LogReader
-from locust.runners import Runner
+from locust.runners import STATE_MISSING, STATE_RUNNING, Runner, WorkerNode
 from locust.stats import StatsCSVFileWriter
 from locust.user import User, task
 from locust.web import WebUI
@@ -114,6 +114,23 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
             d = pq(response.content.decode("utf-8"))
 
             self.assertIn(f'"{html_name_to_test}": {html_to_option[html_name_to_test][1]}', str(d))
+
+    def test_missing_worker_is_listed_but_not_counted(self):
+        master = Environment().create_master_runner("127.0.0.1", 0)
+        self.addCleanup(master.quit)
+        master.clients["active"] = WorkerNode("active", state=STATE_RUNNING)
+        master.clients["lost"] = WorkerNode("lost", state=STATE_MISSING)
+        self.addCleanup(master.clients.clear)
+
+        with patch.object(self.environment, "runner", master):
+            client = self.web_ui.app.test_client()
+            report = client.get("/stats/requests").get_json()
+            self.assertEqual(
+                {"active": STATE_RUNNING, "lost": STATE_MISSING},
+                {worker["id"]: worker["state"] for worker in report["workers"]},
+            )
+            self.assertEqual(1, report["worker_count"])
+            self.assertEqual(1, client.get("/worker-count").get_json()["worker_count"])
 
     def test_stats_no_data(self):
         self.assertEqual(200, requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port).status_code)
