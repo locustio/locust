@@ -231,6 +231,8 @@ def main():
                 options.csv_prefix = None
                 options.stats_history_enabled = False
                 options.html_file = None
+                options.json = False
+                options.json_file = None
                 options.print_stats = None
                 break
         else:

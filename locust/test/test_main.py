@@ -1640,6 +1640,31 @@ class AnyUser(HttpUser):
                 tp.not_expect_any("Traceback")
 
     @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
+    def test_processes_json_output(self):
+        content = """
+from locust import User, constant, task
+
+class TestUser(User):
+    wait_time = constant(10)
+
+    @task
+    def record_sample(self):
+        self.environment.stats.log_request("TEST", "sample", 1, 0)
+"""
+        with mock_locustfile(content=content) as mocked, TemporaryDirectory() as temp_dir:
+            output = os.path.join(temp_dir, "stats")
+            proc = TestProcess(
+                f"locust -f {mocked.file_path} --processes 2 -u 2 -r 2 --headless -t 1 --json --json-file {output}",
+                sigint_on_exit=False,
+                join_timeout=8,
+            )
+            proc.close()
+            report = json.loads("\n".join(proc.stdout_output))
+            self.assertEqual([(row["name"], row["num_requests"]) for row in report], [("sample", 2)])
+            with open(f"{output}.json", encoding="utf-8") as file:
+                self.assertEqual(json.load(file), report)
+
+    @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
     def test_processes_autodetect(self):
         with mock_locustfile() as mocked:
             with TestProcess(
