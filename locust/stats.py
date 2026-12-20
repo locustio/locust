@@ -444,23 +444,32 @@ class StatsEntry:
         ]
         return avg(reqs)
 
+    def _rate_over_total_window(self, count: int) -> float:
+        """Count per second over the time from the first to the last request.
+
+        When every request lands within a single clock tick the window has
+        zero length (common on Windows, where time.time() has a coarse
+        resolution). Report the rate over the smallest window the clock can
+        distinguish instead of collapsing it to 0.
+        """
+        elapsed = self.stats.last_request_timestamp - self.stats.start_time
+        if elapsed > 0:
+            return count / elapsed
+        if count == 0:
+            return 0.0
+        return count / max(time.get_clock_info("time").resolution, 1e-9)
+
     @property
     def total_rps(self):
         if not self.stats.last_request_timestamp or not self.stats.start_time:
             return 0.0
-        try:
-            return self.num_requests / (self.stats.last_request_timestamp - self.stats.start_time)
-        except ZeroDivisionError:
-            return 0.0
+        return self._rate_over_total_window(self.num_requests)
 
     @property
     def total_fail_per_sec(self):
         if not self.stats.last_request_timestamp or not self.stats.start_time:
             return 0.0
-        try:
-            return self.num_failures / (self.stats.last_request_timestamp - self.stats.start_time)
-        except ZeroDivisionError:
-            return 0.0
+        return self._rate_over_total_window(self.num_failures)
 
     @property
     def avg_content_length(self):

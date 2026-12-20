@@ -186,6 +186,21 @@ class TestRequestStats(unittest.TestCase):
         self.assertAlmostEqual(s2.total_rps, 1 / 5.0)
         self.assertEqual(self.stats.total.total_rps, 10 / 5.0)
 
+    def test_total_rps_with_zero_length_window(self):
+        """When every request lands in the same clock tick the window has zero
+        length (seen on Windows); the rate must not collapse to 0."""
+        self.stats.total.start_time = 100.0
+        self.stats.total.last_request_timestamp = 100.0
+        self.assertGreater(self.s.total_rps, 0)
+        self.assertGreater(self.s.total_fail_per_sec, 0)
+
+    def test_total_rps_with_zero_length_window_and_no_requests(self):
+        self.stats.total.start_time = 100.0
+        self.stats.total.last_request_timestamp = 100.0
+        entry = StatsEntry(self.stats, "empty_entry", "GET")
+        self.assertEqual(entry.total_rps, 0.0)
+        self.assertEqual(entry.total_fail_per_sec, 0.0)
+
     def test_rps_less_than_one_second(self):
         s = StatsEntry(self.stats, "percentile_test", "GET")
         for i in range(10):
