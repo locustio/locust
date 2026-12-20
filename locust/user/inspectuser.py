@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 from collections import defaultdict
+from functools import partial
 from json import dumps
 
 from ..dispatch import _kl_generator
@@ -78,9 +79,57 @@ def _get_task_ratio(tasks, total, parent_ratio):
 
     task_dict = {}
     for t, r in ratio_percent.items():
-        d = {"ratio": r}
+        entry = {"ratio": r}
         if inspect.isclass(t) and issubclass(t, TaskSet):
-            d["tasks"] = _get_task_ratio(t.tasks, total, r)
-        task_dict[t.__name__] = d
+            entry["tasks"] = _get_task_ratio(t.tasks, total, r)
+        _add_task_ratio(task_dict, _get_task_name(t), entry, total)
 
     return task_dict
+
+
+def _add_task_ratio(task_dict, name, entry, total):
+    # different tasks can share a name (e.g. two lambdas, or two TaskSet classes called Group),
+    # so add up their ratios and merge their sub-tasks, so that nothing is lost
+    d = task_dict.get(name)
+    if d is None:
+        task_dict[name] = entry
+        return
+    if total:
+        if "tasks" in entry:
+            sub_tasks = d.setdefault("tasks", {})
+            for sub_name, sub_entry in entry["tasks"].items():
+                _add_task_ratio(sub_tasks, sub_name, sub_entry, total)
+    elif "tasks" in d or "tasks" in entry:
+        # here the sub-task ratios are relative to their parent, so turn them into
+        # shares of the parent's parent before adding them up, and back afterwards
+        merged = _to_total_ratio(d.get("tasks", {}), d["ratio"])
+        for sub_name, sub_entry in _to_total_ratio(entry.get("tasks", {}), entry["ratio"]).items():
+            _add_task_ratio(merged, sub_name, sub_entry, True)
+        d["tasks"] = _to_relative_ratio(merged, d["ratio"] + entry["ratio"])
+    d["ratio"] += entry["ratio"]
+
+
+def _to_total_ratio(task_dict, parent_ratio):
+    result = {}
+    for name, entry in task_dict.items():
+        ratio = entry["ratio"] * parent_ratio
+        result[name] = {"ratio": ratio}
+        if "tasks" in entry:
+            result[name]["tasks"] = _to_total_ratio(entry["tasks"], ratio)
+    return result
+
+
+def _to_relative_ratio(task_dict, parent_ratio):
+    result = {}
+    for name, entry in task_dict.items():
+        result[name] = {"ratio": entry["ratio"] / parent_ratio}
+        if "tasks" in entry:
+            result[name]["tasks"] = _to_relative_ratio(entry["tasks"], entry["ratio"])
+    return result
+
+
+def _get_task_name(task) -> str:
+    # any callable can be a task, but not all of them have a __name__ (e.g. functools.partial)
+    while isinstance(task, partial):
+        task = task.func
+    return getattr(task, "__name__", type(task).__name__)
