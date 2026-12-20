@@ -688,6 +688,53 @@ class TestCsvStats(LocustTestCase):
         self.assertTrue(saw100, "Never saw 95th percentile increase to 100")
         self.assertTrue(saw10, "Never saw 95th percentile decrease to 10")
 
+    def test_full_history_percentiles_use_row_timestamp(self):
+        writer = StatsCSVFileWriter(self.environment, [0.95, 0.5, 1.0], self.STATS_BASE_NAME, full_history=True)
+        self.addCleanup(writer.close_files)
+        # The slow request leaves the window one second after the row timestamp.
+        with mock.patch("locust.stats.time.time", return_value=90):
+            self.environment.stats.clear_all()
+            self.environment.stats.log_request("GET", "/", 1460, 0)
+        with mock.patch("locust.stats.time.time", return_value=92):
+            self.environment.stats.log_request("GET", "/", 20, 0)
+            self.environment.stats.log_request("GET", "/", 10, 0)
+            self.environment.stats.log_request("GET", "/", None, 0)
+
+        data = StringIO()
+        with mock.patch("locust.stats.time.time", return_value=101):
+            writer._stats_history_data_rows(csv.writer(data), now=100)
+        rows = list(csv.DictReader(StringIO(data.getvalue()), fieldnames=writer.stats_history_csv_columns))
+        self.assertEqual([row["Name"] for row in rows], ["/", "Aggregated"])
+        for row in rows:
+            self.assertEqual(row["Timestamp"], "100")
+            self.assertEqual(row["95%"], "1460")
+            self.assertEqual(row["50%"], "20")
+            self.assertEqual(row["100%"], "1460")
+
+    def test_full_history_percentiles_with_adjacent_snapshots(self):
+        writer = StatsCSVFileWriter(self.environment, [0.5, 1.0], self.STATS_BASE_NAME, full_history=True)
+        self.addCleanup(writer.close_files)
+        # Logging in consecutive seconds caches the previous totals at 100 and 101.
+        for timestamp, response_time in [(100, 50), (101, 200), (102, 10)]:
+            with mock.patch("locust.stats.time.time", return_value=timestamp):
+                self.environment.stats.log_request("GET", "/", response_time, 0)
+
+        data = StringIO()
+        with mock.patch("locust.stats.time.time", return_value=111):
+            writer._stats_history_data_rows(csv.writer(data), now=110)
+            writer._stats_history_data_rows(csv.writer(data), now=111)
+
+        rows = csv.DictReader(StringIO(data.getvalue()), fieldnames=writer.stats_history_csv_columns)
+        self.assertEqual(
+            [(row["Timestamp"], row["Name"], row["50%"], row["100%"]) for row in rows],
+            [
+                ("110", "/", "200", "200"),
+                ("110", "Aggregated", "200", "200"),
+                ("111", "/", "10", "10"),
+                ("111", "Aggregated", "10", "10"),
+            ],
+        )
+
     def test_stats_history_without_response_times_cache(self):
         # Worker nodes keep no response times cache, so the history rows fall back to the total percentiles
         environment = Environment()
