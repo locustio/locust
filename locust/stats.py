@@ -451,8 +451,14 @@ class StatsEntry:
         zero length (common on Windows, where time.time() has a coarse
         resolution). Report the rate over the smallest window the clock can
         distinguish instead of collapsing it to 0.
+
+        A backward clock jump (NTP correction, VM pause) makes the window
+        negative. Report no rate at all instead of a large artificial spike
+        over the clock resolution.
         """
         elapsed = self.stats.last_request_timestamp - self.stats.start_time
+        if elapsed < 0:
+            return 0.0
         if elapsed > 0:
             return count / elapsed
         if count == 0:

@@ -201,6 +201,15 @@ class TestRequestStats(unittest.TestCase):
         self.assertEqual(entry.total_rps, 0.0)
         self.assertEqual(entry.total_fail_per_sec, 0.0)
 
+    def test_total_rps_with_negative_interval(self):
+        """A backward clock jump (NTP correction, VM pause) shrinks the window
+        below zero; report no rate instead of a spike over one clock
+        resolution."""
+        self.stats.total.start_time = 100.0
+        self.stats.total.last_request_timestamp = 99.0
+        self.assertEqual(self.stats.total.total_rps, 0.0)
+        self.assertEqual(self.stats.total.total_fail_per_sec, 0.0)
+
     def test_rps_less_than_one_second(self):
         s = StatsEntry(self.stats, "percentile_test", "GET")
         for i in range(10):
