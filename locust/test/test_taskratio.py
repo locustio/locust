@@ -122,6 +122,42 @@ class TestTaskRatio(unittest.TestCase):
             _get_task_ratio(MyUser.tasks, True, 1.0),
         )
 
+    def test_task_ratio_task_sets_with_same_name(self):
+        def make_task(name):
+            def t(user):
+                pass
+
+            t.__name__ = name
+            return t
+
+        def make_group(*task_names):
+            class Group(TaskSet):
+                tasks = [make_task(name) for name in task_names]
+
+            return Group
+
+        class MyUser(User):
+            tasks = {make_group("a"): 1, make_group("b", "c"): 3}
+
+        self.assertEqual(
+            {"Group": {"ratio": 0.5, "tasks": {"a": {"ratio": 0.125}, "b": {"ratio": 0.1875}, "c": {"ratio": 0.1875}}}},
+            _get_task_ratio(MyUser.tasks, True, 0.5),
+        )
+        self.assertEqual(
+            {"Group": {"ratio": 1.0, "tasks": {"a": {"ratio": 0.25}, "b": {"ratio": 0.375}, "c": {"ratio": 0.375}}}},
+            _get_task_ratio(MyUser.tasks, False, 0.5),
+        )
+
+        # a task function with the same name counts towards the ratio, but has no sub-tasks
+        func, group_a, group_b = make_task("Group"), make_group("a"), make_group("b")
+        for tasks in ([func, func, group_a, group_b], [group_a, group_b, func, func]):
+            for total in (True, False):
+                with self.subTest(order=[t.__name__ for t in tasks], total=total):
+                    self.assertEqual(
+                        {"Group": {"ratio": 1.0, "tasks": {"a": {"ratio": 0.25}, "b": {"ratio": 0.25}}}},
+                        _get_task_ratio(tasks, total, 1.0),
+                    )
+
     def test_user_distribution_matches_dispatcher(self):
         class A(User):
             pass
