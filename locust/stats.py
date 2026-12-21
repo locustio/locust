@@ -113,6 +113,17 @@ response time percentile
 """
 CURRENT_RESPONSE_TIME_PERCENTILE_WINDOW = 10
 
+"""
+Smallest window - in seconds - a per-second rate is rated over when the true
+window is unmeasurable because all requests share a single clock tick. The
+clock resolution is not usable for this: it differs by nine orders of
+magnitude between platforms (about 15.6 ms on Windows, 1e-9 s on Linux), so
+rating over the resolution reports a platform-dependent spike (one request in
+a zero-length window would be 64 rps on Windows but 1e9 rps on Linux). A
+fixed tick keeps the number bounded and identical on every platform.
+"""
+MIN_RPS_WINDOW_SEC = 1
+
 CachedResponseTimes = namedtuple("CachedResponseTimes", ["response_times", "num_requests", "num_none_requests"])
 
 PERCENTILES_TO_REPORT = [0.50, 0.66, 0.75, 0.80, 0.90, 0.95, 0.98, 0.99, 0.999, 0.9999, 1.0]
@@ -448,13 +459,14 @@ class StatsEntry:
         """Count per second over the time from the first to the last request.
 
         When every request lands within a single clock tick the window has
-        zero length (common on Windows, where time.time() has a coarse
-        resolution). Report the rate over the smallest window the clock can
-        distinguish instead of collapsing it to 0.
+        zero length and carries no measurable rate. Rate it over a fixed
+        reporting tick (MIN_RPS_WINDOW_SEC) instead of collapsing it to 0 or
+        rating it over the clock resolution, which is platform-dependent to
+        the point of being a spike (1e9 rps on Linux, 64 rps on Windows for a
+        single request).
 
         A backward clock jump (NTP correction, VM pause) makes the window
-        negative. Report no rate at all instead of a large artificial spike
-        over the clock resolution.
+        negative. Report no rate at all instead of an artificial spike.
         """
         elapsed = self.stats.last_request_timestamp - self.stats.start_time
         if elapsed < 0:
@@ -463,7 +475,7 @@ class StatsEntry:
             return count / elapsed
         if count == 0:
             return 0.0
-        return count / max(time.get_clock_info("time").resolution, 1e-9)
+        return count / MIN_RPS_WINDOW_SEC
 
     @property
     def total_rps(self):

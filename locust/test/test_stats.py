@@ -188,11 +188,14 @@ class TestRequestStats(unittest.TestCase):
 
     def test_total_rps_with_zero_length_window(self):
         """When every request lands in the same clock tick the window has zero
-        length (seen on Windows); the rate must not collapse to 0."""
+        length (seen on Windows); the rate must not collapse to 0, and it must
+        not be rated over the platform clock resolution either (that reports a
+        1e9 rps spike on Linux and 64 rps on Windows for the same input), but
+        over the fixed MIN_RPS_WINDOW_SEC tick: 9 requests and 3 failures."""
         self.stats.total.start_time = 100.0
         self.stats.total.last_request_timestamp = 100.0
-        self.assertGreater(self.s.total_rps, 0)
-        self.assertGreater(self.s.total_fail_per_sec, 0)
+        self.assertEqual(self.s.total_rps, 9.0)
+        self.assertEqual(self.s.total_fail_per_sec, 3.0)
 
     def test_total_rps_with_zero_length_window_and_no_requests(self):
         self.stats.total.start_time = 100.0
@@ -214,7 +217,10 @@ class TestRequestStats(unittest.TestCase):
         s = StatsEntry(self.stats, "percentile_test", "GET")
         for i in range(10):
             s.log(i, 0)
-        self.assertGreater(s.total_rps, 10)
+        # On a fast machine all 10 logs can land in a single clock tick; the
+        # window is then unmeasurable and the rate is floored at exactly
+        # num_requests per MIN_RPS_WINDOW_SEC instead of the clock resolution.
+        self.assertGreaterEqual(s.total_rps, 10)
 
     def test_current_rps(self):
         self.stats.total.last_request_timestamp = int(time.time()) + 4
@@ -249,7 +255,9 @@ class TestRequestStats(unittest.TestCase):
         self.s.log_error(Exception("dummy fail after reset"))
         self.s.log(85, 0)
 
-        self.assertGreater(self.s.total_rps, 2)
+        # Both logs can land in a single clock tick, in which case the rate is
+        # floored at exactly num_requests per MIN_RPS_WINDOW_SEC.
+        self.assertGreaterEqual(self.s.total_rps, 2)
         self.assertEqual(self.s.num_requests, 2)
         self.assertEqual(self.s.num_failures, 1)
         self.assertEqual(self.s.avg_response_time, 420.5)
