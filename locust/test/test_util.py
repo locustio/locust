@@ -3,6 +3,7 @@ from locust.util.timespan import parse_timespan
 from locust.util.url import is_url
 
 import unittest
+import warnings
 
 
 class TestParseTimespan(unittest.TestCase):
@@ -54,3 +55,29 @@ class TestRounding(unittest.TestCase):
         self.assertEqual(1.0, proper_round(1, 2))
         self.assertEqual(5.0, proper_round(5, 2))
         self.assertEqual(9.0, proper_round(9, 2))
+
+
+class TestDeprecation(unittest.TestCase):
+    def test_non_class_task_set_attribute_does_not_raise(self):
+        from locust import User
+
+        for value in (None, "not_a_class", {}, 123):
+            with self.subTest(task_set=value):
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always", DeprecationWarning)
+                    cls = type("ExampleUser", (User,), {"task_set": value})
+                self.assertEqual(cls.task_set, value)
+                self.assertEqual(caught, [])
+
+    def test_task_set_subclass_emits_deprecation_warning(self):
+        from locust import TaskSet, User
+
+        class MyTaskSet(TaskSet):
+            pass
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", DeprecationWarning)
+            type("DeprecatedTaskSetUser", (User,), {"task_set": MyTaskSet})
+        self.assertEqual(len(caught), 1)
+        self.assertTrue(issubclass(caught[0].category, DeprecationWarning))
+        self.assertIn("User.task_set is deprecated", str(caught[0].message))
