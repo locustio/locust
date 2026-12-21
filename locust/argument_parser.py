@@ -813,7 +813,7 @@ Typically ONLY these options (and --locustfile) need to be specified on workers,
         "--json-file",
         metavar="<filename>",
         dest="json_file",
-        help="Prints the final stats in JSON format to file path specified.",
+        help="Prints the final stats in JSON format to file path specified. The extension .json is added if the name doesn't already end with it.",
     )
 
     log_group = parser.add_argument_group("Logging options")

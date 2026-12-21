@@ -29,6 +29,7 @@ import tempfile
 import time
 import unittest
 from io import StringIO
+from pathlib import Path
 from unittest import mock
 
 import gevent
@@ -550,6 +551,35 @@ class TestStatsPrinting(LocustTestCase):
         self.assertEqual(2, len(saved))
         self.assertEqual(100, saved["test_entry"]["num_requests"])
         self.assertEqual(100, self.stats.get("test_entry", "GET").num_requests)
+
+    def test_save_stats_json_adds_extension_only_when_missing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            # a name that already ends with .json is used as it is
+            explicit = os.path.join(temp_dir, "results.json")
+            locust.stats.save_stats_json(self.stats, explicit)
+            self.assertEqual(["results.json"], os.listdir(temp_dir))
+            with open(explicit, encoding="utf-8") as f:
+                saved = {entry["name"]: entry for entry in json.load(f)}
+            self.assertEqual(2, len(saved))
+            self.assertEqual(100, saved["test_entry"]["num_requests"])
+
+            # a name without the extension still gets .json added
+            filename = os.path.join(temp_dir, "stats")
+            locust.stats.save_stats_json(self.stats, filename)
+            self.assertEqual(["results.json", "stats.json"], sorted(os.listdir(temp_dir)))
+            with open(f"{filename}.json", encoding="utf-8") as f:
+                saved = {entry["name"]: entry for entry in json.load(f)}
+            self.assertEqual(100, saved["test_entry"]["num_requests"])
+
+    def test_save_stats_json_accepts_pathlib_path(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            report = Path(temp_dir) / "report.json"
+            locust.stats.save_stats_json(self.stats, report)
+            self.assertEqual(["report.json"], os.listdir(temp_dir))
+            with open(report, encoding="utf-8") as f:
+                saved = {entry["name"]: entry for entry in json.load(f)}
+        self.assertEqual(2, len(saved))
+        self.assertEqual(100, saved["test_entry"]["num_requests"])
 
 
 class TestCsvStats(LocustTestCase):
