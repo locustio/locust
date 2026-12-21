@@ -29,6 +29,7 @@ import tempfile
 import time
 import unittest
 from io import StringIO
+from pathlib import Path
 from unittest import mock
 
 import gevent
@@ -569,6 +570,16 @@ class TestStatsPrinting(LocustTestCase):
             with open(f"{filename}.json", encoding="utf-8") as f:
                 saved = {entry["name"]: entry for entry in json.load(f)}
             self.assertEqual(100, saved["test_entry"]["num_requests"])
+
+    def test_save_stats_json_accepts_pathlib_path(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            report = Path(temp_dir) / "report.json"
+            locust.stats.save_stats_json(self.stats, report)
+            self.assertEqual(["report.json"], os.listdir(temp_dir))
+            with open(report, encoding="utf-8") as f:
+                saved = {entry["name"]: entry for entry in json.load(f)}
+        self.assertEqual(2, len(saved))
+        self.assertEqual(100, saved["test_entry"]["num_requests"])
 
 
 class TestCsvStats(LocustTestCase):
