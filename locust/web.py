@@ -263,6 +263,8 @@ class WebUI:
                     self._update_shape_class(form_data_shape_class_name)
 
             parsed_options_dict = vars(environment.parsed_options) if environment.parsed_options else {}
+            # Staged so a rejected request cannot leave half of its form applied.
+            staged_options: dict[str, Any] = {}
             run_time = None
             user_count = None
             spawn_rate = None
@@ -275,7 +277,7 @@ class WebUI:
                             err_msg = f"Invalid user_count value: {value!r} (must be an integer)"
                             logger.error(err_msg)
                             return jsonify({"success": False, "message": err_msg, "host": environment.host})
-                        parsed_options_dict["num_users"] = user_count
+                        staged_options["num_users"] = user_count
                     case "spawn_rate":
                         try:
                             spawn_rate = float(value)
@@ -283,35 +285,35 @@ class WebUI:
                             err_msg = f"Invalid spawn_rate value: {value!r} (must be a number)"
                             logger.error(err_msg)
                             return jsonify({"success": False, "message": err_msg, "host": environment.host})
-                        parsed_options_dict[key] = spawn_rate
+                        staged_options[key] = spawn_rate
                     case "host":
                         # Replace < > to guard against XSS
                         environment.host = str(request.form["host"]).replace("<", "").replace(">", "")
-                        parsed_options_dict[key] = environment.host
+                        staged_options[key] = environment.host
                     case "user_classes":
                         # Set environment.parsed_options.user_classes to the selected user_classes
-                        parsed_options_dict[key] = request.form.getlist("user_classes")
+                        staged_options[key] = request.form.getlist("user_classes")
                     case "run_time":
                         if not value:
                             continue
                         try:
                             run_time = parse_timespan(value)
-                            parsed_options_dict[key] = run_time
+                            staged_options[key] = run_time
                         except ValueError:
                             err_msg = "Valid run_time formats are : 20, 20s, 3m, 2h, 1h20m, 3h30m10s, etc."
                             logger.error(err_msg)
                             return jsonify({"success": False, "message": err_msg, "host": environment.host})
                     case "profile":
                         environment.profile = str(request.form["profile"]) or None
-                        parsed_options_dict[key] = environment.profile
+                        staged_options[key] = environment.profile
                     case _ if key in parsed_options_dict:
                         # update the value in environment.parsed_options, but dont change the type.
-                        parsed_options_value = parsed_options_dict[key]
+                        parsed_options_value = staged_options.get(key, parsed_options_dict[key])
 
                         if isinstance(parsed_options_value, bool):
-                            parsed_options_dict[key] = value == "true"
+                            staged_options[key] = value == "true"
                         elif parsed_options_value is None:
-                            parsed_options_dict[key] = value
+                            staged_options[key] = value
                         elif isinstance(parsed_options_value, list):
                             if "," in value:
                                 value_as_list = value.split(",")
@@ -319,7 +321,7 @@ class WebUI:
                                 value_as_list = request.form.getlist(key)
                             if all(isinstance(x, int) for x in parsed_options_value):
                                 try:
-                                    parsed_options_dict[key] = list(map(int, value_as_list))
+                                    staged_options[key] = list(map(int, value_as_list))
                                 except ValueError:
                                     err_msg = (
                                         f"Invalid {key} value: {value!r} (must be a comma separated list of integers)"
@@ -327,15 +329,17 @@ class WebUI:
                                     logger.error(err_msg)
                                     return jsonify({"success": False, "message": err_msg, "host": environment.host})
                             else:
-                                parsed_options_dict[key] = value_as_list
+                                staged_options[key] = value_as_list
                         else:
                             try:
-                                parsed_options_dict[key] = type(parsed_options_value)(value)
+                                staged_options[key] = type(parsed_options_value)(value)
                             except ValueError:
                                 type_name = type(parsed_options_value).__name__
                                 err_msg = f"Invalid {key} value: {value!r} (must be a valid {type_name})"
                                 logger.error(err_msg)
                                 return jsonify({"success": False, "message": err_msg, "host": environment.host})
+
+            parsed_options_dict.update(staged_options)
 
             if environment.shape_class and environment.runner is not None:
                 environment.runner.start_shape()

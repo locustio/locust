@@ -944,6 +944,44 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
             self.assertIn(key, response.json()["message"])
             self.assertNotIn("Swarming started", response.json()["message"])
 
+    def test_swarm_rejected_request_leaves_parsed_options_untouched(self):
+        """A rejected /swarm must not leave the fields it parsed before the bad one applied.
+
+        vars(environment.parsed_options) is a live view, so the loop used to write num_users through as it went: a
+        form naming a bad custom argument answered success=False while the namespace already said 12, leaving the
+        runner ready against a user count nobody had accepted.
+        """
+
+        class MyUser(User):
+            host = "http://example.com"
+            wait_time = constant(1)
+
+            @task(1)
+            def my_task(self):
+                pass
+
+        @locust.events.init_command_line_parser.add_listener
+        def _(parser):
+            parser.add_argument("--typed-argument", type=int, help="Give me a number", default=24)
+
+        self.environment.user_classes = [MyUser]
+        self.environment.parsed_options = get_parser().parse_args()
+        self.environment.web_ui.parsed_options = self.environment.parsed_options
+        before = (self.environment.parsed_options.num_users, self.environment.parsed_options.spawn_rate)
+
+        response = requests.post(
+            "http://127.0.0.1:%i/swarm" % self.web_port,
+            data={"user_count": 12, "spawn_rate": 3, "host": "", "typed_argument": "abc"},
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertFalse(response.json()["success"])
+        self.assertEqual(
+            before,
+            (self.environment.parsed_options.num_users, self.environment.parsed_options.spawn_rate),
+        )
+        self.assertEqual(24, self.environment.parsed_options.typed_argument)
+
     def test_swarm_override_command_line_argument(self):
         my_dict = {}
 
