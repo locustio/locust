@@ -40,7 +40,7 @@ class MyUser(FastHttpUser):
             # use a trailing comma to append the response text to the custom message
             assert resp.js["data"]["foo"] == 2, "my custom error message with response text,"
 
-        with self.rest("", "/post", json={"foo": 1}) as resp:
+        with self.rest("POST", "/post", json={"foo": 1}) as resp:
             # assign, then assert that the value is truthy
             foo = resp.js["foo"]
             assert foo
