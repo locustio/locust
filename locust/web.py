@@ -9,6 +9,7 @@ import mimetypes
 import os.path
 from functools import wraps
 from io import StringIO
+from urllib.parse import urlsplit
 from json import dumps
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -159,6 +160,23 @@ class WebUI:
         app = Flask(__name__)
         CORS(app)
         self.app = app
+
+        @app.before_request
+        def reject_cross_origin_writes() -> Response | None:
+            # Browsers send Origin (and Sec-Fetch-Site) on cross-site POSTs, including plain
+            # form posts that never trigger a CORS preflight. Requests from the web UI itself,
+            # and from non-browser clients (curl, scripts), are not affected.
+            if request.method in ("GET", "HEAD", "OPTIONS"):
+                return None
+            if request.headers.get("Sec-Fetch-Site") == "cross-site":
+                return make_response("Cross-origin request rejected", 403)
+            origin = request.headers.get("Origin")
+            if origin is not None and (
+                origin == "null" or urlsplit(origin).netloc.lower() != request.host.lower()
+            ):
+                return make_response("Cross-origin request rejected", 403)
+            return None
+
         app.jinja_env.add_extension("jinja2.ext.do")
         app.debug = True
         self.greenlet: gevent.Greenlet | None = None

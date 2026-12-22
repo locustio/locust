@@ -5,7 +5,7 @@ from locust import LoadTestShape, constant, stats
 from locust.argument_parser import get_parser
 from locust.env import Environment
 from locust.log import LogReader
-from locust.runners import Runner
+from locust.runners import STATE_INIT, Runner
 from locust.stats import StatsCSVFileWriter
 from locust.user import User, task
 from locust.web import WebUI
@@ -271,6 +271,52 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
         self.assertEqual(2, len(rows))
         self.assertEqual("Test exception", rows[1][1])
         self.assertEqual(2, int(rows[1][0]), "Exception count should be 2")
+
+    def test_cross_origin_writes_are_rejected(self):
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task(1)
+            def my_task(self):
+                pass
+
+        self.environment.user_classes = [MyUser]
+        self.environment.web_ui.parsed_options = get_parser().parse_args()
+        url = "http://127.0.0.1:%i/swarm" % self.web_port
+        data = {"user_count": 5, "spawn_rate": 5, "host": "https://localhost"}
+        for headers in (
+            {"Origin": "https://attacker.example"},
+            {"Origin": "http://127.0.0.1:1"},
+            {"Origin": "null"},
+            {"Sec-Fetch-Site": "cross-site"},
+        ):
+            response = requests.post(url, data=data, headers=headers)
+            self.assertEqual(403, response.status_code, headers)
+        self.assertEqual(STATE_INIT, self.environment.runner.state)
+        response = requests.post(
+            "http://127.0.0.1:%i/stop" % self.web_port, headers={"Origin": "https://attacker.example"}
+        )
+        self.assertEqual(403, response.status_code)
+
+    def test_same_origin_and_non_browser_writes_are_allowed(self):
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task(1)
+            def my_task(self):
+                pass
+
+        self.environment.user_classes = [MyUser]
+        self.environment.web_ui.parsed_options = get_parser().parse_args()
+        url = "http://127.0.0.1:%i/swarm" % self.web_port
+        data = {"user_count": 5, "spawn_rate": 5, "host": "https://localhost"}
+        response = requests.post(
+            url, data=data, headers={"Origin": "http://127.0.0.1:%i" % self.web_port, "Sec-Fetch-Site": "same-origin"}
+        )
+        self.assertEqual(200, response.status_code)
+        self.environment.runner.stop()
+        response = requests.post(url, data=data)
+        self.assertEqual(200, response.status_code)
 
     def test_swarm_host_value_specified(self):
         class MyUser(User):
