@@ -217,6 +217,7 @@ class RequestStats:
         self.errors: dict[str, StatsError] = {}
         self.total = StatsEntry(self, "Aggregated", "", use_response_times_cache=self.use_response_times_cache)
         self.history: list[dict] = []
+        self._last_request_received_at: float | None = None
 
     @property
     def num_requests(self):
@@ -239,6 +240,7 @@ class RequestStats:
         return self.total.start_time
 
     def log_request(self, method: str, name: str, response_time: int, content_length: int) -> None:
+        self._last_request_received_at = None
         self.total.log(response_time, content_length)
         self.entries[(name, method)].log(response_time, content_length)
 
@@ -265,6 +267,7 @@ class RequestStats:
         Go through all stats entries and reset them to zero
         """
         self.total.reset()
+        self._last_request_received_at = None
         self.errors = {}
         for r in self.entries.values():
             r.reset()
@@ -275,6 +278,7 @@ class RequestStats:
         Remove all stats entries and errors
         """
         self.total = StatsEntry(self, "Aggregated", "", use_response_times_cache=self.use_response_times_cache)
+        self._last_request_received_at = None
         self.entries = EntriesDict(self)
         self.errors = {}
         self.history = []
@@ -422,27 +426,36 @@ class StatsEntry:
     def median_response_time(self) -> int:
         return self.get_response_time_percentile(0.5)
 
+    def _current_rates(self, now: float | None) -> tuple[float, float]:
+        """Return requests and failures per second at the sample time, or at the last request for a final sample."""
+        last = self.stats.last_request_timestamp
+        if last is None:
+            return 0.0, 0.0
+
+        timestamp = int(last)
+        if now is not None:
+            received = self.stats._last_request_received_at
+            if received is None:
+                timestamp = max(timestamp, int(now))
+            else:
+                # Worker buckets use the worker's clock. Advance from the latest reported
+                # request by the time elapsed on the master since receiving it.
+                timestamp += max(0, int(now - received))
+
+        # Leave two seconds for delayed reports, and count idle seconds as zero.
+        seconds = range(max(timestamp - 12, int(self.stats.start_time or 0)), timestamp - 2)
+        return (
+            avg([self.num_reqs_per_sec.get(t, 0) for t in seconds]),
+            avg([self.num_fail_per_sec.get(t, 0) for t in seconds]),
+        )
+
     @property
     def current_rps(self) -> float:
-        if self.stats.last_request_timestamp is None:
-            return 0
-        slice_start_time = max(int(self.stats.last_request_timestamp) - 12, int(self.stats.start_time or 0))
-
-        reqs: list[int | float] = [
-            self.num_reqs_per_sec.get(t, 0) for t in range(slice_start_time, int(self.stats.last_request_timestamp) - 2)
-        ]
-        return avg(reqs)
+        return self._current_rates(time.time())[0]
 
     @property
-    def current_fail_per_sec(self):
-        if self.stats.last_request_timestamp is None:
-            return 0
-        slice_start_time = max(int(self.stats.last_request_timestamp) - 12, int(self.stats.start_time or 0))
-
-        reqs = [
-            self.num_fail_per_sec.get(t, 0) for t in range(slice_start_time, int(self.stats.last_request_timestamp) - 2)
-        ]
-        return avg(reqs)
+    def current_fail_per_sec(self) -> float:
+        return self._current_rates(time.time())[1]
 
     @property
     def total_rps(self):
@@ -544,8 +557,7 @@ class StatsEntry:
         for the whole run.
         """
         if current:
-            rps = self.current_rps
-            fail_per_sec = self.current_fail_per_sec
+            rps, fail_per_sec = self._current_rates(time.time())
         else:
             rps = self.total_rps
             fail_per_sec = self.total_fail_per_sec
@@ -683,6 +695,7 @@ class StatsEntry:
                 self.response_times_cache.popitem(last=False)
 
     def to_dict(self, escape_string_values=False) -> dict[str, int | float | str]:
+        rps, fail_per_sec = self._current_rates(time.time())
         response_time_percentiles = {
             f"response_time_percentile_{percentile}": self.get_response_time_percentile(percentile)
             for percentile in PERCENTILES_TO_STATISTICS
@@ -695,8 +708,8 @@ class StatsEntry:
             "num_failures": self.num_failures,
             "min_response_time": 0 if self.min_response_time is None else proper_round(self.min_response_time),
             "max_response_time": proper_round(self.max_response_time),
-            "current_rps": self.current_rps,
-            "current_fail_per_sec": self.current_fail_per_sec,
+            "current_rps": rps,
+            "current_fail_per_sec": fail_per_sec,
             "avg_response_time": self.avg_response_time,
             "median_response_time": self.median_response_time,
             "total_rps": self.total_rps,
@@ -837,7 +850,10 @@ def setup_distributed_stats_event_listeners(events: Events, stats: RequestStats)
                         incoming_last if existing.last_seen is None else max(existing.last_seen, incoming_last)
                     )
 
+        previous = stats.last_request_timestamp
         stats.total.extend(StatsEntry.unserialize(data["stats_total"], stats))
+        if stats.last_request_timestamp != previous:
+            stats._last_request_received_at = time.time()
 
     events.report_to_master.add_listener(on_report_to_master)
     events.worker_report.add_listener(on_worker_report)
@@ -951,7 +967,10 @@ def sort_stats(stats: dict[Any, S]) -> list[S]:
 
 def update_stats_history(runner: Runner, timestamp: str | None = None) -> None:
     stats = runner.stats
-    timestamp = timestamp or format_utc_timestamp(time.time())
+    # An explicit timestamp is the final point added by the HTML report at the last request.
+    now = None if timestamp else time.time()
+    timestamp = timestamp or format_utc_timestamp(now)
+    rps, fail_per_sec = stats.total._current_rates(now)
     current_response_time_percentiles = {
         f"response_time_percentile_{percentile}": [
             timestamp,
@@ -962,8 +981,8 @@ def update_stats_history(runner: Runner, timestamp: str | None = None) -> None:
 
     r = {
         **current_response_time_percentiles,
-        "current_rps": [timestamp, stats.total.current_rps or 0],
-        "current_fail_per_sec": [timestamp, stats.total.current_fail_per_sec or 0],
+        "current_rps": [timestamp, rps],
+        "current_fail_per_sec": [timestamp, fail_per_sec],
         "total_avg_response_time": [timestamp, proper_round(stats.total.avg_response_time, digits=2)],
         "user_count": [timestamp, runner.user_count or 0],
         "time": timestamp,
@@ -1210,6 +1229,7 @@ class StatsCSVFileWriter(StatsCSV):
             stats_entries = sort_stats(stats.entries)
 
         for stats_entry in chain(stats_entries, [stats.total]):
+            rps, fail_per_sec = stats_entry._current_rates(now)
             csv_writer.writerow(
                 chain(
                     (
@@ -1217,8 +1237,8 @@ class StatsCSVFileWriter(StatsCSV):
                         self.environment.runner.user_count if self.environment.runner is not None else 0,
                         stats_entry.method or "",
                         stats_entry.name,
-                        f"{stats_entry.current_rps:2f}",
-                        f"{stats_entry.current_fail_per_sec:2f}",
+                        f"{rps:2f}",
+                        f"{fail_per_sec:2f}",
                     ),
                     self._percentile_fields(stats_entry, use_current=self.full_history),
                     (
