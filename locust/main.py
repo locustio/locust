@@ -589,6 +589,21 @@ See https://github.com/locustio/locust/wiki/Installation#increasing-maximum-numb
     if options.csv_prefix:
         gevent.spawn(stats_csv_writer.stats_writer).link_exception(greenlet_exception_handler)
 
+    hub = gevent.get_hub()
+
+    def sig_int_handler(signum, frame):
+        # Python raises KeyboardInterrupt in whatever greenlet happens to be running. If that is not the main one, its
+        # work is lost (e.g. it stops receiving stats from workers) and a traceback is printed, so pass it on to the
+        # main greenlet instead. A second CTRL+C interrupts immediately, in case the running greenlet never yields.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        if gevent.getcurrent() is hub.parent:
+            raise KeyboardInterrupt
+        hub.loop.run_callback(hub.parent.throw, KeyboardInterrupt)
+
+    # Handlers can only be set from the main thread. Leave it alone if the locustfile has installed its own.
+    if hub.main_hub and signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, sig_int_handler)
+
     if options.headless:
         start_automatic_run()
 
