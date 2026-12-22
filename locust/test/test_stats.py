@@ -209,6 +209,64 @@ class TestRequestStats(unittest.TestCase):
         self.stats.total.last_request_timestamp = int(time.time()) + 25
         self.assertEqual(self.s.current_fail_per_sec, 0)
 
+    @mock.patch("locust.stats.time")
+    def test_current_rates_during_idle_period(self, clock):
+        clock.time.return_value = 100
+        stats = RequestStats()
+        stats.log_request("GET", "/a", 10, 0)
+        stats.log_error("GET", "/a", "failed")
+        clock.time.return_value = 104
+        stats.log_request("GET", "/b", 10, 0)
+
+        # The two most recent seconds are excluded, even when no new requests arrive.
+        clock.time.return_value = 106
+        self.assertEqual(stats.total.current_rps, 1 / 4)
+        clock.time.return_value = 107
+        self.assertEqual(stats.total.current_rps, 2 / 5)
+        self.assertEqual(stats.total.current_fail_per_sec, 1 / 5)
+
+        clock.time.return_value = 113
+        self.assertEqual(stats.get("/a", "GET").current_rps, 0)
+        self.assertEqual(stats.get("/b", "GET").current_rps, 1 / 10)
+        self.assertEqual(stats.total.current_rps, 1 / 10)
+        self.assertEqual(stats.total.current_fail_per_sec, 0)
+
+        clock.time.return_value = 117
+        self.assertEqual(stats.total.current_rps, 0)
+        self.assertEqual(stats.last_request_timestamp, 104)
+        self.assertEqual(stats.total.total_rps, 2 / 4)
+        self.assertEqual(stats.total.total_fail_per_sec, 1 / 4)
+
+    @mock.patch("locust.stats.time")
+    def test_current_rates_after_delayed_worker_report(self, clock):
+        clock.time.return_value = 100
+        worker = RequestStats(use_response_times_cache=False)
+        worker.log_request("GET", "/", 10, 0)
+        worker.log_error("GET", "/", "failed")
+        clock.time.return_value = 104
+        worker.log_request("GET", "/", 10, 0)
+
+        # The master's clock may be ahead of the worker's request timestamps.
+        clock.time.return_value = 200
+        env = Environment()
+        setup_distributed_stats_event_listeners(env.events, env.stats)
+        env.events.worker_report.fire(
+            client_id="worker",
+            data={"stats": worker.serialize_stats(), "stats_total": worker.total.get_stripped_report(), "errors": {}},
+        )
+        self.assertEqual(env.stats.total.current_rps, 1 / 2)
+        self.assertEqual(env.stats.total.current_fail_per_sec, 1 / 2)
+
+        # A report without any new requests must not restart the window.
+        clock.time.return_value = 212
+        env.events.worker_report.fire(
+            client_id="worker", data={"stats": [], "stats_total": worker.total.serialize(), "errors": {}}
+        )
+        clock.time.return_value = 213
+        self.assertEqual(env.stats.total.current_rps, 0)
+        self.assertEqual(env.stats.get("/", "GET").current_fail_per_sec, 0)
+        self.assertEqual(env.stats.last_request_timestamp, 104)
+
     def test_num_reqs_fails(self):
         self.assertEqual(self.s.num_requests, 9)
         self.assertEqual(self.s.num_failures, 3)
@@ -512,6 +570,25 @@ class TestStatsPrinting(LocustTestCase):
         # table ascii separators
         self.assertEqual(info[1], info[-3])
 
+    @mock.patch("locust.stats.time")
+    def test_history_rates_at_end_of_run(self, clock):
+        clock.time.return_value = 100
+        stats = self.runner.stats
+        stats.reset_all()
+        stats.log_request("GET", "/", 10, 0)
+        stats.log_error("GET", "/", "failed")
+        clock.time.return_value = 104
+        stats.log_request("GET", "/", 10, 0)
+
+        # Generating the HTML report later must not age the rates at its end timestamp.
+        clock.time.return_value = 120
+        end = locust.stats.format_utc_timestamp(stats.last_request_timestamp)
+        locust.stats.update_stats_history(self.runner, end)
+        locust.stats.update_stats_history(self.runner)
+        for field in ("current_rps", "current_fail_per_sec"):
+            self.assertEqual(stats.history[0][field], [end, 0.5])
+            self.assertEqual(stats.history[1][field][1], 0)
+
     def test_print_error_report(self):
         locust.stats.print_error_report(self.stats)
         info = self.mocked_log.info
@@ -702,6 +779,28 @@ class TestCsvStats(LocustTestCase):
 
         self.assertEqual(["/", "Aggregated"], [row["Name"] for row in rows])
         self.assertEqual(["100", "100"], [row["95%"] for row in rows])
+
+    @mock.patch("locust.stats.time")
+    def test_csv_history_rates_use_sample_time(self, clock):
+        clock.time.return_value = 100
+        self.runner.stats.reset_all()
+        self.runner.stats.log_request("GET", "/", 10, 0)
+        self.runner.stats.log_error("GET", "/", "failed")
+        stats_writer = StatsCSVFileWriter(
+            self.environment, PERCENTILES_TO_REPORT, self.STATS_BASE_NAME, full_history=True
+        )
+
+        # The clock has ticked over while writing the last sample containing the request.
+        clock.time.return_value = 113
+        data = StringIO()
+        stats_writer._stats_history_data_rows(csv.writer(data), 112)
+        stats_writer._stats_history_data_rows(csv.writer(data), 113)
+        stats_writer.close_files()
+        data.seek(0)
+        rows = list(csv.DictReader(data, fieldnames=stats_writer.stats_history_csv_columns))
+        self.assertEqual([row["Name"] for row in rows], ["/", "Aggregated", "/", "Aggregated"])
+        for column in ("Requests/s", "Failures/s"):
+            self.assertEqual([float(row[column]) for row in rows], [0.1, 0.1, 0, 0])
 
     def test_csv_stats_on_master_from_aggregated_stats(self):
         # Failing test for: https://github.com/locustio/locust/issues/1315
