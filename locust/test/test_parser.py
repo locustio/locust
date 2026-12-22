@@ -1,6 +1,7 @@
 import locust
 from locust.argument_parser import (
     get_parser,
+    json_user_config,
     parse_locustfile_paths,
     ui_extra_args_dict,
 )
@@ -66,6 +67,14 @@ class TestParser(unittest.TestCase):
             options = parser.parse_args()
 
         self.assertEqual(10, options.num_users)
+
+    def test_config_users_json_file_is_utf8(self):
+        with TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "users.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"user_class_name": "User", "name": "사용자 ✓"}')
+            user_config = json_user_config(path)
+        self.assertEqual([{"user_class_name": "User", "name": "사용자 ✓"}], user_config)
 
     def test_parse_options_from_toml_file(self):
         with NamedTemporaryFile(mode="w", suffix=".toml") as file:

@@ -455,7 +455,7 @@ def gt_zero(t):
 def json_user_config(string):
     try:
         if string.endswith(".json"):
-            with open(string) as file:
+            with open(string, encoding="utf-8") as file:
                 user_config = json.load(file)
         else:
             user_config = json.loads(string)
