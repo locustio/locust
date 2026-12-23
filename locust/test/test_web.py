@@ -318,6 +318,39 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
         response = requests.post(url, data=data)
         self.assertEqual(200, response.status_code)
 
+    def test_rebound_host_header_writes_are_rejected(self):
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task(1)
+            def my_task(self):
+                pass
+
+        self.environment.user_classes = [MyUser]
+        self.environment.web_ui.parsed_options = get_parser().parse_args()
+        url = "http://127.0.0.1:%i/swarm" % self.web_port
+        data = {"user_count": 5, "spawn_rate": 5, "host": "https://localhost"}
+        # A DNS-rebound page is same-origin with itself: Origin matches Host, both carry the attacker's name.
+        rebound = "attacker.example:%i" % self.web_port
+        response = requests.post(
+            url,
+            data=data,
+            headers={"Host": rebound, "Origin": "http://" + rebound, "Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(403, response.status_code)
+        self.assertEqual(STATE_INIT, self.environment.runner.state)
+        # Reads are not affected.
+        response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port, headers={"Host": rebound})
+        self.assertEqual(200, response.status_code)
+
+        for host in ("localhost:%i" % self.web_port, "[::1]:%i" % self.web_port, "10.0.0.5:%i" % self.web_port):
+            self.assertTrue(self.web_ui._is_allowed_host(host), host)
+        self.assertFalse(self.web_ui._is_allowed_host("locust.internal:%i" % self.web_port))
+        self.web_ui.allowed_hosts.add("locust.internal")
+        self.assertTrue(self.web_ui._is_allowed_host("Locust.Internal:%i" % self.web_port))
+        response = requests.post(url, data=data, headers={"Host": "locust.internal:%i" % self.web_port})
+        self.assertEqual(200, response.status_code)
+
     def test_swarm_host_value_specified(self):
         class MyUser(User):
             wait_time = constant(1)
