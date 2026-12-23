@@ -56,6 +56,19 @@ A single FastHttpUser/geventhttpclient session can run concurrent requests, you 
 
     FastHttpUser/geventhttpclient is very similar to HttpUser/python-requests, but sometimes there are subtle differences. This is particularly true if you work with the client library's internals, e.g. when manually managing cookies.
 
+Connection retries and request counts
+-------------------------------------
+
+If the server closes a connection before sending a response, its request count can exceed
+the count in Locust. For example, if the server receives a GET, drops the connection, then
+answers the retried GET with HTTP 200, Locust reports one successful request.
+
+The default ``FastHttpUser.max_retries = 0`` disables retries in the user agent.
+The underlying HTTP client in geventhttpclient 2.6.1 can still retry idempotent methods
+such as GET on a dropped connection. The number of attempts depends on the connection
+pool size. When investigating dropped connections under load, compare server access logs
+with Locust statistics to see how many attempts reached the server.
+
 .. _rest:
 
 REST
