@@ -28,7 +28,9 @@ class DNSClient:
             start_perf_counter = time.perf_counter()
             try:
                 response = func(message, *args, **kwargs)
-            except Exception as e:  # not only DNSException, dns.query also lets e.g. ConnectionRefusedError through
+            except TypeError:  # wrong arguments, no query was sent
+                raise
+            except Exception as e:  # not only DNSException, e.g. OSError, or httpx errors and ValueError from https()
                 request_meta["exception"] = e
             else:
                 if not response.answer:
