@@ -27,7 +27,12 @@ from geventhttpclient._parser import HTTPParseError
 from geventhttpclient.client import HTTPClientPool
 from geventhttpclient.header import Headers
 from geventhttpclient.response import HTTPConnectionClosed, HTTPSocketPoolResponse
-from geventhttpclient.useragent import CompatRequest, CompatResponse, ConnectionError, UserAgent
+from geventhttpclient.useragent import CompatRequest, CompatResponse, UserAgent
+
+try:
+    from geventhttpclient.useragent import RequestError as ConnectionError  # type: ignore[attr-defined]
+except ImportError:  # geventhttpclient < 2.7.0
+    from geventhttpclient.useragent import ConnectionError
 
 # borrow requests's content-type header parsing
 from requests.utils import get_encoding_from_headers
