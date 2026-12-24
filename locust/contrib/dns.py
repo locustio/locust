@@ -5,7 +5,6 @@ import time
 from collections.abc import Callable
 
 import dns.query
-from dns.exception import DNSException
 from dns.message import Message
 
 
@@ -29,7 +28,7 @@ class DNSClient:
             start_perf_counter = time.perf_counter()
             try:
                 response = func(message, *args, **kwargs)
-            except DNSException as e:
+            except Exception as e:  # not only DNSException, dns.query also lets e.g. ConnectionRefusedError through
                 request_meta["exception"] = e
             else:
                 if not response.answer:
