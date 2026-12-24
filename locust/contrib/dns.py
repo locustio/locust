@@ -29,7 +29,7 @@ class DNSClient:
             start_perf_counter = time.perf_counter()
             try:
                 response = func(message, *args, **kwargs)
-            except DNSException as e:
+            except (DNSException, OSError) as e:
                 request_meta["exception"] = e
             else:
                 if not response.answer:
