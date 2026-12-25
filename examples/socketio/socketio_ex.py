@@ -48,6 +48,3 @@ class MySIOHttpUser(SocketIOUser, HttpUser):
         if data.startswith("bar"):
             self.event.set()
         self.sio.on_message(event, data)
-
-    def on_stop(self) -> None:
-        self.sio.disconnect()

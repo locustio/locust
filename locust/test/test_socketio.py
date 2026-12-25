@@ -3,7 +3,10 @@ from locust.contrib.socketio import SocketIOUser
 import time
 from unittest.mock import patch
 
+import gevent
 import socketio
+from gevent import pywsgi
+from retry import retry
 
 from .testcases import LocustTestCase
 
@@ -56,3 +59,39 @@ class TestSocketIOUser(LocustTestCase):
             for key, length in expected_lengths.items():
                 self.assertEqual(length, self.environment.stats.entries[key].total_content_length)
             self.assertEqual(0, len(self.environment.stats.errors))
+
+    def test_stopping_a_user_disconnects_it(self):
+        connected_sids: list[str] = []
+        disconnected_sids: list[str] = []
+        server = socketio.Server(async_mode="gevent")
+
+        @server.event
+        def connect(sid, environ, auth=None):
+            connected_sids.append(sid)
+
+        @server.event
+        def disconnect(sid, reason=None):
+            disconnected_sids.append(sid)
+
+        wsgi_server = pywsgi.WSGIServer(("127.0.0.1", 0), socketio.WSGIApp(server), log=None)
+        wsgi_server.start()
+        try:
+            user = SocketIOUser(self.environment)
+            # websocket transport would need gevent-websocket, and polling exercises the same client
+            user.sio.connect(f"http://127.0.0.1:{wsgi_server.server_port}", transports=["polling"], wait_timeout=5)
+            gevent.sleep(0.1)
+            self.assertEqual(1, len(connected_sids))
+            self.assertFalse(user.sio_greenlet.dead)
+
+            user.on_stop()
+
+            self.assertFalse(user.sio.connected, "the user kept its connection after it stopped")
+            self.assertTrue(user.sio_greenlet.dead, "the greenlet waiting for events outlived the user")
+
+            @retry(AssertionError, tries=10, delay=0.1)
+            def assert_the_server_saw_the_disconnect():
+                self.assertEqual(connected_sids, disconnected_sids)
+
+            assert_the_server_saw_the_disconnect()
+        finally:
+            wsgi_server.stop()

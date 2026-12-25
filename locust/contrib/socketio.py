@@ -106,3 +106,9 @@ class SocketIOUser(User):
         self.sio = SocketIOClient(self.environment.events.request, **self.options)
         self.sio_greenlet = gevent.spawn(self.sio.wait)
         self.sio.on("*", self.sio.on_message)
+
+    def on_stop(self):
+        # Without this, a user that has stopped keeps its connection and the greenlet waiting on it,
+        # so during a ramp down the server keeps a session for every user that is gone.
+        self.sio.shutdown()
+        self.sio_greenlet.kill()
