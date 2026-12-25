@@ -19,6 +19,14 @@ if not "OPENAI_API_KEY" in os.environ:
     raise Exception("You need to set OPENAI_API_KEY env var to use OpenAIUser")
 
 
+def _output_tokens(response) -> int:
+    """Get the number of output tokens, or 0 if the body has none (e.g. an HTML error page or a streamed response)"""
+    try:
+        return response.json()["usage"]["output_tokens"] or 0
+    except (KeyError, TypeError, ValueError):
+        return 0
+
+
 class OpenAIClient(OpenAI):
     def __init__(self, request_event, user, *args, **kwargs):
         self.request_name = None  # used to override url-based request names
@@ -45,7 +53,7 @@ class OpenAIClient(OpenAI):
                 start_time=response.request.start_time,
                 response_time=response_time,
                 # Store the number of output tokens as response_length instead of the actual payload size because it is more useful
-                response_length=response.json().get("usage", {}).get("output_tokens", 0),
+                response_length=_output_tokens(response),
                 url=response.url,
             )
 
