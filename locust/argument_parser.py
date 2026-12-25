@@ -455,7 +455,8 @@ def gt_zero(t):
 def json_user_config(string):
     try:
         if string.endswith(".json"):
-            with open(string, encoding="utf-8") as file:
+            # utf-8-sig: some Windows editors save UTF-8 files with a BOM, which json.load() rejects
+            with open(string, encoding="utf-8-sig") as file:
                 user_config = json.load(file)
         else:
             user_config = json.loads(string)

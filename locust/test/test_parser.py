@@ -69,12 +69,14 @@ class TestParser(unittest.TestCase):
         self.assertEqual(10, options.num_users)
 
     def test_config_users_json_file_is_utf8(self):
-        with TemporaryDirectory() as temp_dir:
-            path = os.path.join(temp_dir, "users.json")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write('{"user_class_name": "User", "name": "사용자 ✓"}')
-            user_config = json_user_config(path)
-        self.assertEqual([{"user_class_name": "User", "name": "사용자 ✓"}], user_config)
+        # "utf-8-sig" writes a BOM, like some Windows editors do
+        for encoding in ("utf-8", "utf-8-sig"):
+            with self.subTest(encoding=encoding), TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "users.json")
+                with open(path, "w", encoding=encoding) as f:
+                    f.write('{"user_class_name": "User", "name": "사용자 ✓"}')
+                user_config = json_user_config(path)
+                self.assertEqual([{"user_class_name": "User", "name": "사용자 ✓"}], user_config)
 
     def test_parse_options_from_toml_file(self):
         with NamedTemporaryFile(mode="w", suffix=".toml") as file:
