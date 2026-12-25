@@ -6,7 +6,7 @@ from unittest.mock import patch
 import gevent
 import socketio
 from gevent import pywsgi
-from retry import retry
+from retry import retry  # type: ignore
 
 from .testcases import LocustTestCase
 
