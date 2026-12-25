@@ -43,7 +43,7 @@ class TestDNSClient(unittest.TestCase):
 
     def test_wrong_arguments_are_raised(self):
         with self.assertRaises(TypeError):
-            self.client.tcp(self.message, "127.0.0.1", timout=1)
+            self.client.tcp(self.message, "127.0.0.1", unknown_argument=1)
 
         self.assertEqual([], self.requests)
 
