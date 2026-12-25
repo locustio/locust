@@ -246,6 +246,67 @@ class TestTaskSet(LocustTestCase):
         self.assertTrue(user.t2_executed)
         self.assertTrue(user.on_stop_executed)
 
+    def test_on_stop_when_user_is_stopped_while_waiting_after_a_failed_task(self):
+        class MyTasks(TaskSet):
+            def on_stop(self):
+                self.user.on_stop_count += 1
+
+            @task
+            def t1(self):
+                raise Exception("failed task")
+
+        class MyUser(User):
+            on_stop_count = 0
+            tasks = [MyTasks]
+            wait_time = constant(10)
+
+        self.environment.catch_exceptions = True
+        group = Group()
+        user = MyUser(self.environment)
+        user.start(group)
+        sleep(0.01)
+        self.assertEqual("waiting", user._state)
+        user.stop()
+
+        self.assertEqual(0, len(group))
+        self.assertEqual(1, user.on_stop_count)
+
+    def test_on_stop_when_task_fails_after_user_was_told_to_stop(self):
+        class NestedTasks(TaskSet):
+            def on_stop(self):
+                self.user.on_stop_calls.append("nested")
+
+            @task
+            def t1(self):
+                sleep(0.05)
+                raise Exception("failed task")
+
+        class MyTasks(TaskSet):
+            tasks = [NestedTasks]
+
+            def on_stop(self):
+                self.user.on_stop_calls.append("parent")
+
+        class MyUser(User):
+            tasks = [MyTasks]
+            wait_time = constant(10)
+
+            def on_start(self):
+                self.on_stop_calls = []
+
+            def on_stop(self):
+                self.on_stop_calls.append("user")
+
+        self.environment.catch_exceptions = True
+        group = Group()
+        user = MyUser(self.environment)
+        user.start(group)
+        sleep(0.01)
+        user.stop()
+        self.assertTrue(group.join(timeout=1))
+
+        self.assertEqual(["nested", "parent", "user"], user.on_stop_calls)
+
     def test_schedule_task(self):
         self.t1_executed = False
         self.t2_arg = None
