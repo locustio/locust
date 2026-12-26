@@ -1,3 +1,4 @@
+import math
 import random
 from collections.abc import Callable
 from time import perf_counter
@@ -83,7 +84,7 @@ def constant_throughput(task_runs_per_second: float) -> Callable[["User"], float
     If a task execution exceeds the specified wait_time, the wait will be 0 before starting
     the next task.
     """
-    if task_runs_per_second <= 0:
+    if not math.isfinite(task_runs_per_second) or task_runs_per_second <= 0:
         raise ValueError(f"constant_throughput() requires a positive rate, got: {task_runs_per_second}")
     return constant_pacing(1 / task_runs_per_second)
 
@@ -110,6 +111,6 @@ def poisson(rate: float) -> Callable[["User"], float]:
     If you have multiple requests in a task your RPS will of course be higher than the
     specified throughput.
     """
-    if rate <= 0:
+    if not math.isfinite(rate) or rate <= 0:
         raise ValueError(f"poisson() requires a positive rate, got: {rate}")
     return lambda instance: random.expovariate(rate)
