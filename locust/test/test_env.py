@@ -9,6 +9,8 @@ from locust.user import (
 )
 from locust.user.task import TaskSet
 
+from unittest import mock
+
 from .fake_module1_for_env_test import MyUserWithSameName as MyUserWithSameName1
 from .fake_module2_for_env_test import MyUserWithSameName as MyUserWithSameName2
 from .testcases import LocustTestCase
@@ -281,3 +283,23 @@ class TestEnvironment(LocustTestCase):
             worker_env.available_user_classes["User1"].json(),
             {"host": "http://localhost", "tasks": ["my_task_2"], "fixed_count": 0, "weight": 1},
         )
+
+    def test_distributed_update_unknown_user_class_does_not_reach_workers(self):
+        class MyUser1(User):
+            @task
+            def my_task(self):
+                pass
+
+        master_env = Environment(
+            user_classes=[MyUser1],
+            available_user_classes={"User1": MyUser1},
+            available_user_tasks={"User1": MyUser1.tasks},
+        )
+        master = master_env.create_master_runner("*", 0)
+        try:
+            with mock.patch.object(master, "send_message") as send_message:
+                with self.assertRaises(KeyError):
+                    master_env.update_user_class({"user_class_name": "NoSuchUser"})
+                send_message.assert_not_called()
+        finally:
+            master.quit()
