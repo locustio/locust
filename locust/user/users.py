@@ -285,9 +285,11 @@ class RestMixin(Generic[RestResponseT]):
         * Catches any unhandled exceptions thrown inside your with-block, marking the sample as failed (instead of exiting the task immediately without even firing the request event)
         """
         headers = dict(headers) if headers else {}
-        if not ("Content-Type" in headers or "content-type" in headers):
+        # header names are case-insensitive: a default added next to a given header in another case would replace it
+        given_headers = {key.lower() for key in headers}
+        if "content-type" not in given_headers:
             headers["Content-Type"] = "application/json"
-        if not ("Accept" in headers or "accept" in headers):
+        if "accept" not in given_headers:
             headers["Accept"] = "application/json"
         with self.client.request(method, url, catch_response=True, headers=headers, **kwargs) as r:  # type: ignore[attr-defined]
             resp: Any = r

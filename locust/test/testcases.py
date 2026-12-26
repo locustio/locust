@@ -66,6 +66,11 @@ def echo_target(subpath):
     return {"path": request.path, "query_string": request.query_string.decode("ascii")}
 
 
+@app.route("/echo_headers", methods=["GET", "POST"])
+def echo_headers():
+    return dict(request.headers)
+
+
 @app.route("/post", methods=["POST"])
 @app.route("/put", methods=["PUT"])
 def manipulate():
