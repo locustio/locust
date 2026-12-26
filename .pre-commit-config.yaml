@@ -1,4 +1,3 @@
-exclude: ^uv\.lock$
 repos:
   - repo: local
     hooks:
