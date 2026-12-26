@@ -32,9 +32,13 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
 
 from gevent import GreenletExit, greenlet
 from gevent.pool import Group
-from geventhttpclient.useragent import ConnectionError
 from requests.exceptions import RequestException
 from urllib3 import PoolManager
+
+try:
+    from geventhttpclient.useragent import RequestError as ConnectionError  # type: ignore[attr-defined]
+except ImportError:  # geventhttpclient < 2.7.0
+    from geventhttpclient.useragent import ConnectionError
 
 if sys.version_info >= (3, 12):
     from typing import override
