@@ -91,8 +91,23 @@ listen to. Defaults to 5557.
 ``--expect-workers <number of workers>``
 ----------------------------------------
 
-Used when starting the master node with ``--headless``. The master node will then wait until X worker
-nodes has connected before the test is started.
+When you start the master with ``--headless`` or ``--autostart``, it waits for at least this many
+workers to be ready before starting the test. The default is one worker.
+
+``--expect-workers-max-wait <seconds>``
+---------------------------------------
+
+Set a time limit for the master to wait for the expected workers. By default (``0``), the master
+waits indefinitely. If the time limit expires before enough workers are ready, the master
+exits with status code 1.
+
+For example, to give four workers up to 60 seconds to become ready in a CI job, run this
+command on the master::
+
+    locust --master --headless --expect-workers 4 --expect-workers-max-wait 60
+
+Start the workers separately as described above. The test starts as soon as all four workers
+are ready. The time limit applies only to startup. Use ``--run-time`` to limit the test duration.
 
 Communicating across nodes
 =============================================
