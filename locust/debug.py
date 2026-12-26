@@ -95,7 +95,9 @@ class PrintListener:
             _print_t(context or "")
 
         if self.include_payload:
-            _print_t(response._request.payload)
+            # FastHttpSession keeps the request body in .payload, HttpSession (requests) in .body
+            request = getattr(response, "request", None)
+            _print_t(getattr(request, "payload", getattr(request, "body", "")))
 
         print()
 
