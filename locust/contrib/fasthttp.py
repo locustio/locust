@@ -852,9 +852,9 @@ class ResponseContextManager(FastResponse):
     def ok(self):
         """Whether the response should be considered ok.
 
-        Takes explicit failure()/success() calls into account, mirroring
-        :meth:`raise_for_status` and HttpUser's response handling, so that
-        ``ok`` and the manual result reported in the statistics agree.
+        Takes explicit failure()/success() calls into account, matching
+        :meth:`raise_for_status`, so that ``ok`` and the manual result
+        reported in the statistics agree.
         """
         if isinstance(self._manual_result, Exception):
             return False
