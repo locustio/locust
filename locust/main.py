@@ -476,6 +476,7 @@ See https://github.com/locustio/locust/wiki/Installation#increasing-maximum-numb
             delayed_start=True,
             userclass_picker_is_active=options.class_picker,
             build_path=options.build_path,
+            allowed_hosts=options.web_allowed_hosts,
         )
     else:
         web_ui = None

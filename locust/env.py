@@ -177,6 +177,7 @@ class Environment:
         delayed_start=False,
         userclass_picker_is_active=False,
         build_path: str | None = None,
+        allowed_hosts: list[str] | None = None,
     ) -> WebUI:
         """
         Creates a :class:`WebUI <locust.web.WebUI>` instance for this Environment and start running the web server
@@ -192,6 +193,8 @@ class Environment:
         :param stats_csv_writer: `StatsCSV <stats_csv.StatsCSV>` instance.
         :param delayed_start: Whether or not to delay starting web UI until `start()` is called. Delaying web UI start
                               allows for adding Flask routes or Blueprints before accepting requests, avoiding errors.
+        :param allowed_hosts: Extra host names accepted in the Host header of state-changing requests. IP addresses,
+                              localhost and ``host`` are always accepted. ``["*"]`` accepts any host.
         """
         self.web_ui = WebUI(
             self,
@@ -205,6 +208,7 @@ class Environment:
             userclass_picker_is_active=userclass_picker_is_active,
             build_path=build_path,
             web_base_path=web_base_path,
+            allowed_hosts=allowed_hosts,
         )
         return self.web_ui
 
