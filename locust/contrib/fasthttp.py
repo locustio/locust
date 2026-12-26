@@ -554,6 +554,9 @@ class _StreamDecompressor:
 
 
 class FastResponse(CompatResponse):
+    """Like a requests Response, a FastResponse is true when it is ``ok``, so ``if response:`` is false for a status
+    of 400 or more and for a connection error."""
+
     headers: Headers | None = None  # type: ignore
     """Dict like object containing the response headers"""
 
@@ -675,6 +678,11 @@ class FastResponse(CompatResponse):
     def ok(self):
         """Returns True if :attr:`status_code` is between 100 and 399 and no error occurred, False if not."""
         return 100 <= self.status_code < 400 and getattr(self, "error", None) is None
+
+    def __bool__(self) -> bool:
+        """Returns :attr:`ok`, like a requests Response, so ``if response:`` tests the outcome of the request.
+        Without this, the truth value would come from the Content-Length that geventhttpclient declares as len()."""
+        return self.ok
 
     def _content(self):  # type: ignore
         if self.headers is None:
