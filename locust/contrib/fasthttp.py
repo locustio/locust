@@ -595,7 +595,7 @@ class FastResponse(CompatResponse):
         return str(self.content, str(self.encoding), errors="replace")
 
     @property
-    def url(self) -> str | None:
+    def url(self) -> str | None:  # type: ignore
         """
         Get "response" URL, which is the same as the request URL. This is a small deviation from HttpSession, which gets the final (possibly redirected) URL.
         """
@@ -604,11 +604,11 @@ class FastResponse(CompatResponse):
 
         return None
 
-    def json(self) -> dict:
+    def json(self, **kwargs) -> dict:
         """
         Parses the response as json and returns a dict
         """
-        return json.loads(self.text)  # type: ignore
+        return json.loads(self.text, **kwargs)  # type: ignore
 
     def raise_for_status(self):
         """Raise any connection errors that occurred during the request"""
