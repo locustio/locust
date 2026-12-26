@@ -475,6 +475,33 @@ class TestFastHttpSession(WebserverTestCase):
         with failed_client.get("/", catch_response=True) as resp:
             self.assertFalse(resp.ok)
 
+    def test_response_reason(self):
+        # Like a requests Response, reason is the reason phrase of the status line, as the server sent it
+        def application(environ, start_response):
+            start_response(environ["PATH_INFO"].lstrip("/").replace("_", " "), [("Content-Length", "0")])
+            return [b""]
+
+        server = WSGIServer(("127.0.0.1", 0), application, log=None)
+        server.start()
+        self.addCleanup(server.stop)
+        client = FastHttpSession(f"http://127.0.0.1:{server.server_port}", self.environment.events.request, user=None)
+
+        for status, reason in [
+            ("200_OK", "OK"),
+            ("404_Not_Found", "Not Found"),
+            ("200_all_good_here", "all good here"),
+            ("299_", ""),
+        ]:
+            with self.subTest(status=status):
+                self.assertEqual(reason, client.get(f"/{status}").reason)
+                with client.get(f"/{status}", catch_response=True) as resp:
+                    self.assertEqual(reason, resp.reason)
+
+        failed_client = FastHttpSession("http://127.0.0.1:1", self.environment.events.request, user=None)
+        self.assertIsNone(failed_client.get("/").reason)
+        with failed_client.get("/", catch_response=True) as resp:
+            self.assertIsNone(resp.reason)
+
 
 class TestRequestStatsWithWebserver(WebserverTestCase):
     def test_request_stats_content_length(self):

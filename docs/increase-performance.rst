@@ -121,4 +121,4 @@ FastHttpSession class
     :members: request, get, post, delete, put, head, options, patch, rename_request
 
 .. autoclass:: locust.contrib.fasthttp.FastResponse
-    :members: content, text, json, headers
+    :members: content, text, json, headers, reason
