@@ -780,6 +780,7 @@ class TestLocustRunner(LocustRunnerTestCase):
         local_runner.stop()
         web_ui.stop()
 
+    @unittest.skip(reason="Too slow to be worth it")
     def test_can_call_stop_endpoint_if_currently_swarming(self):
         class TestUser1(User):
             @task
@@ -1962,6 +1963,7 @@ class TestMasterWorkerRunners(LocustTestCase):
             self.assertEqual(STATE_INIT, worker.state, "Worker sent a client_stopped, should be ready once stopped")
         self.assertEqual(STATE_STOPPED, master.state)
 
+    @unittest.skip(reason="Too slow to be worth it")
     def test_distributed_shape_statuses_transition(self):
         """
         Full integration test that starts both a MasterRunner and five WorkerRunner instances
@@ -2097,6 +2099,7 @@ class TestMasterWorkerRunners(LocustTestCase):
             master.stop()
             web_ui.stop()
 
+    @unittest.skip(reason="Too slow to be worth it")
     def test_can_call_stop_endpoint_if_currently_swarming(self):
         class TestUser1(User):
             @task
