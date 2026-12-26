@@ -428,6 +428,18 @@ def positive_integer(string) -> int:
     return value
 
 
+def non_negative_int(string) -> int:
+    try:
+        value = int(string)
+    except ValueError:
+        raise configargparse.ArgumentTypeError(f"invalid int value: '{string}'")
+
+    if value < 0:
+        raise configargparse.ArgumentTypeError(f"Invalid number of users ({value}), must not be negative")
+
+    return value
+
+
 def gt_zero(t):
     def checker(value):
         v = t(value)
@@ -482,7 +494,7 @@ def setup_parser_arguments(parser):
     parser.add_argument(
         "-u",
         "--users",
-        type=int,
+        type=non_negative_int,
         metavar="<int>",
         dest="num_users",
         help="Peak number of concurrent Locust users. Primarily used together with --headless or --autostart. Can be changed during a test by keyboard inputs w, W (spawn 1, 10 users) and s, S (stop 1, 10 users)",
@@ -532,6 +544,14 @@ def setup_parser_arguments(parser):
         type=str,
         help=configargparse.SUPPRESS,
         env_var="LOCUST_WEB_HOST_DISPLAY_NAME",
+    )
+    web_ui_group.add_argument(
+        "--web-allowed-hosts",
+        type=lambda s: [h for h in s.split(",") if h.strip()],
+        default=[],
+        metavar="<hostname>[,<hostname>...]",
+        help="Host names, besides IP addresses, localhost and --web-host, that the web UI accepts in the Host header of requests that change state (protects against DNS rebinding). Use '*' to accept any host, e.g. behind a reverse proxy that checks it",
+        env_var="LOCUST_WEB_ALLOWED_HOSTS",
     )
     web_ui_group.add_argument(
         "--web-port",

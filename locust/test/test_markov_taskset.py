@@ -6,6 +6,7 @@ from locust.user.markov_taskset import (
     MarkovTaskTagError,
     NoMarkovTasksError,
     NonMarkovTaskTransitionError,
+    NoTransitionsError,
     transition,
     transitions,
 )
@@ -163,6 +164,25 @@ class TestMarkovTaskSet(LocustTestCase):
 
         self.assertIn("cannot be used as a target for a transition", str(context.exception))
 
+    def test_validation_task_without_transitions(self):
+        """Test that an exception is raised when a task has no transition with a positive weight"""
+        for weights in ({"t1": 0}, {"t1": -1}, {}):
+            with self.subTest(weights=weights):
+                with self.assertRaises(NoTransitionsError) as context:
+
+                    class DeadEndTaskSet(MarkovTaskSet):
+                        @transition("t2")
+                        def t1(self):
+                            pass
+
+                        @transitions(weights)
+                        def t2(self):
+                            pass
+
+                self.assertIn(
+                    "DeadEndTaskSet.t2 needs at least one transition with a weight above 0", str(context.exception)
+                )
+
     def test_validation_unreachable_tasks(self):
         """Test that a warning is logged when there are unreachable tasks"""
 
@@ -188,6 +208,7 @@ class TestMarkovTaskSet(LocustTestCase):
         """Test that a warning is logged when there are unreachable tasks"""
 
         class UnreachableTaskSet(MarkovTaskSet):
+            @transition("t1")
             @transition("t2", 0)
             def t1(self):
                 pass

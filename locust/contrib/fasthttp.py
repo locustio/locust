@@ -27,7 +27,8 @@ from geventhttpclient._parser import HTTPParseError
 from geventhttpclient.client import HTTPClientPool
 from geventhttpclient.header import Headers
 from geventhttpclient.response import HTTPConnectionClosed, HTTPSocketPoolResponse
-from geventhttpclient.useragent import CompatRequest, CompatResponse, ConnectionError, UserAgent
+from geventhttpclient.useragent import CompatRequest, CompatResponse, UserAgent
+from geventhttpclient.useragent import RequestError as ConnectionError  # rename for backwards compatibility
 
 # borrow requests's content-type header parsing
 from requests.utils import get_encoding_from_headers
@@ -613,7 +614,7 @@ class FastResponse(CompatResponse):
         return str(self.content, str(self.encoding), errors="replace")
 
     @property
-    def url(self) -> str | None:
+    def url(self) -> str | None:  # type: ignore
         """
         Get "response" URL, which is the same as the request URL. This is a small deviation from HttpSession, which gets the final (possibly redirected) URL.
         """
@@ -622,11 +623,11 @@ class FastResponse(CompatResponse):
 
         return None
 
-    def json(self) -> dict:
+    def json(self, **kwargs) -> dict:
         """
         Parses the response as json and returns a dict
         """
-        return json.loads(self.text)  # type: ignore
+        return json.loads(self.text, **kwargs)  # type: ignore
 
     def raise_for_status(self):
         """Raise any connection errors that occurred during the request"""
@@ -745,6 +746,9 @@ class LocustUserAgent(UserAgent):
     request_type = FastRequest
     valid_response_codes = frozenset([200, 201, 202, 203, 204, 205, 206, 207, 208, 226, 301, 302, 303, 304, 307, 308])
     redirect_response_codes = frozenset([301, 302, 303, 307, 308])
+    # Leave out a header that is set to None, like HttpSession (requests) does, also when it overrides
+    # one of the default headers. geventhttpclient would raise a TypeError instead.
+    drop_none_headers = True
 
     def __init__(self, client_pool: HTTPClientPool | None = None, **kwargs):
         super().__init__(**kwargs)
