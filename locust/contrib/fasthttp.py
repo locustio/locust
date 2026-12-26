@@ -383,13 +383,13 @@ class FastHttpSession:
             buffer += decoder.decode(chunk)
             while "\n" in buffer:
                 line, buffer = buffer.split("\n", 1)
-                yield line
+                yield line.removesuffix("\r")
 
         # Flush a final incomplete character using the same replacement policy.
         buffer += decoder.decode(b"", final=True)
         # Return to the last line that may be incomplete.
         if buffer:
-            yield buffer
+            yield buffer.removesuffix("\r")
 
     def head(self, url: str, **kwargs: Unpack[RESTKwargs]) -> ResponseContextManager:
         """Sends a HEAD request"""
