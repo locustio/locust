@@ -966,6 +966,16 @@ class TestFastHttpUserClass(WebserverTestCase):
         self.assertEqual("http://example.com", locust.client.base_url)
         self.assertEqual(_construct_basic_auth_str("locust", "p@ss/word"), locust.client.auth_header)
 
+    def test_client_basic_auth_blank_username_or_password(self):
+        for username, password in (("apikey", ""), ("", "token")):
+
+            class MyUser(FastHttpUser):
+                host = f"http://{username}:{password}@example.com"
+
+            locust = MyUser(self.environment)
+            self.assertEqual("http://example.com", locust.client.base_url)
+            self.assertEqual(_construct_basic_auth_str(username, password), locust.client.auth_header)
+
     def test_client_basic_auth_ipv6_host(self):
         class MyUser(FastHttpUser):
             host = "http://locust:menace@[::1]:8089/base"
