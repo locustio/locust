@@ -1052,7 +1052,6 @@ class TestMasterWorkerRunners(LocustTestCase):
         as it does in standalone mode, without the quotes of the message's repr().
         """
 
-    def test_worker_connect_event_not_refired_on_stop(self) -> None:
         class TestUser(User):
             wait_time = constant(0.1)
 
@@ -1080,6 +1079,12 @@ class TestMasterWorkerRunners(LocustTestCase):
 
         error_names = [error.to_name() for error in master_env.runner.stats.errors.values()]
         self.assertEqual(['GET /: it\'s "bad"'], error_names)
+
+    def test_worker_connect_event_not_refired_on_stop(self) -> None:
+        class TestUser(User):
+            wait_time = constant(0.1)
+
+            @task
             def noop(self):
                 pass
 
