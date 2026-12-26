@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from http.cookiejar import CookieJar
 from ssl import SSLError
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlencode, urlparse, urlunparse
+from urllib.parse import urlencode, urlparse, urlunparse
 
 import gevent
 from charset_normalizer import detect
@@ -30,8 +30,8 @@ from geventhttpclient.response import HTTPConnectionClosed, HTTPSocketPoolRespon
 from geventhttpclient.useragent import CompatRequest, CompatResponse, UserAgent
 from geventhttpclient.useragent import RequestError as ConnectionError  # rename for backwards compatibility
 
-# borrow requests's content-type header parsing
-from requests.utils import get_encoding_from_headers
+# borrow requests's content-type header and URL credentials parsing
+from requests.utils import get_auth_from_url, get_encoding_from_headers
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -148,7 +148,9 @@ class FastHttpSession:
         # Check for basic authentication
         if self.base_url:
             parsed_url = urlparse(self.base_url)
-            if parsed_url.username and parsed_url.password:
+            username, password = get_auth_from_url(self.base_url)
+            # either one can be blank, e.g. an API key as username and no password
+            if username or password:
                 # remove username and password from the base_url (keeping e.g. the brackets of an IPv6 host)
                 netloc = parsed_url.netloc.rpartition("@")[2]
                 self.base_url = str(
@@ -164,8 +166,7 @@ class FastHttpSession:
                     )
                 )
                 # store authentication header (we construct this by using _basic_auth_str() function from requests.auth)
-                # (credentials in a URL are percent-encoded)
-                self.auth_header = _construct_basic_auth_str(unquote(parsed_url.username), unquote(parsed_url.password))
+                self.auth_header = _construct_basic_auth_str(username, password)
 
     def _build_url(self, path: str) -> str:
         """prepend url with hostname unless it's already an absolute URL"""
