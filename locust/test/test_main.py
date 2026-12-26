@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -63,6 +64,26 @@ class ProcessIntegrationTest(TestCase):
 
 
 class StandaloneIntegrationTests(ProcessIntegrationTest):
+    @unittest.skipIf(IS_WINDOWS, reason="Signals are hard on Windows")
+    def test_second_ctrl_c_interrupts_task_that_never_yields(self):
+        content = """
+from locust import User, task
+
+class AnyUser(User):
+    @task
+    def my_task(self):
+        print("spinning", flush=True)
+        while True:
+            pass
+"""
+        with mock_locustfile(content=content) as mocked:
+            with TestProcess(f"locust -f {mocked.file_path} --headless", expect_return_code=None) as tp:
+                tp.expect("spinning", stream="stdout")
+                tp.terminate()
+                time.sleep(0.5)
+                self.assertIsNone(tp.proc.poll())
+                tp.terminate()
+
     def test_help_arg(self):
         output = subprocess.check_output(
             ["locust", "--help"],
@@ -345,6 +366,42 @@ class StandaloneIntegrationTests(ProcessIntegrationTest):
             ) as tp:
                 tp.expect('Spawning additional {"UserSubclass": 1} ({"UserSubclass": 0} already running)...')
                 tp.not_expect_any("Traceback")
+
+    def test_run_time_is_not_shortened_by_slow_locustfile(self):
+        # CPU-bound work while the locustfile is imported (heavy imports, building test data) never yields to gevent
+        with mock_locustfile(
+            content=textwrap.dedent(
+                """
+                from locust import User, task, constant, events
+
+                import time
+
+                deadline = time.perf_counter() + 1
+                while time.perf_counter() < deadline:
+                    pass
+
+                class TestUser(User):
+                    wait_time = constant(1)
+                    @task
+                    def my_task(self):
+                        pass
+
+                @events.test_start.add_listener
+                def on_test_start(environment, **kwargs):
+                    environment.test_started_at = time.perf_counter()
+
+                @events.test_stop.add_listener
+                def on_test_stop(environment, **kwargs):
+                    print(f"test ran for {time.perf_counter() - environment.test_started_at:.2f} seconds")
+                """
+            )
+        ) as mocked:
+            with TestProcess(
+                f"locust -f {mocked.file_path} --headless -u 1 -r 1 --run-time 2s", sigint_on_exit=False
+            ) as tp:
+                tp.expect("test ran for", stream="stdout")
+            [line] = [line for line in tp.stdout_output if "test ran for" in line]
+            self.assertGreater(float(line.split()[3]), 1.5)
 
     def test_invalid_stop_timeout_string(self):
         with mock_locustfile() as mocked:
@@ -1428,8 +1485,15 @@ class SecondUser(HttpUser):
             """
             from locust import User, task, constant
 
+            import gevent
+
             class User1(User):
                 wait_time = constant(1)
+
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    # delay spawning beyond the master's 10 ms wait for worker reports
+                    gevent.sleep(0.1)
 
                 @task
                 def t(self):
@@ -1501,6 +1565,32 @@ class SecondUser(HttpUser):
 
                 tp_worker.expect("hello", stream="stdout")
 
+    def test_locustfile_distribution_with_non_ascii_content(self):
+        LOCUSTFILE_CONTENT = textwrap.dedent(
+            """
+            from locust import User, task, constant
+
+            GREETING = "café 안녕하세요 ✅"
+
+            class User1(User):
+                wait_time = constant(1)
+
+                @task
+                def t(self):
+                    print(ascii(GREETING))
+            """
+        )
+        with mock_locustfile(content=LOCUSTFILE_CONTENT) as mocked:
+            with TestProcess("locust -f - --worker", sigint_on_exit=False) as tp_worker:
+                with TestProcess(
+                    f"locust -f {mocked.file_path} --headless --master -u 1 -r 1 --expect-workers 1 -t 1",
+                    sigint_on_exit=False,
+                ) as tp:
+                    tp.expect('All users spawned: {"User1": 1} (1 total users)')
+                    tp.expect("Shutting down (exit code 0)")
+
+                tp_worker.expect(ascii("café 안녕하세요 ✅"), stream="stdout")
+
     def test_distributed_with_locustfile_distribution_not_plain_filename(self):
         LOCUSTFILE_CONTENT = textwrap.dedent(
             """
@@ -1571,6 +1661,31 @@ class AnyUser(HttpUser):
                 tp.not_expect_any("Traceback")
 
     @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
+    def test_processes_json_output(self):
+        content = """
+from locust import User, constant, task
+
+class TestUser(User):
+    wait_time = constant(10)
+
+    @task
+    def record_sample(self):
+        self.environment.stats.log_request("TEST", "sample", 1, 0)
+"""
+        with mock_locustfile(content=content) as mocked, TemporaryDirectory() as temp_dir:
+            output = os.path.join(temp_dir, "stats")
+            proc = TestProcess(
+                f"locust -f {mocked.file_path} --processes 2 -u 2 -r 2 --headless -t 1 --json --json-file {output}",
+                sigint_on_exit=False,
+                join_timeout=8,
+            )
+            proc.close()
+            report = json.loads("\n".join(proc.stdout_output))
+            self.assertEqual([(row["name"], row["num_requests"]) for row in report], [("sample", 2)])
+            with open(f"{output}.json", encoding="utf-8") as file:
+                self.assertEqual(json.load(file), report)
+
+    @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
     def test_processes_autodetect(self):
         with mock_locustfile() as mocked:
             with TestProcess(
@@ -1638,6 +1753,42 @@ class AnyUser(HttpUser):
                 tp.expect(", 'Connection refused') ")
 
                 tp.not_expect_any("Traceback")
+
+    @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
+    def test_ctrl_c_while_handling_worker_message(self):
+        content = """
+import os
+import signal
+from locust import User, constant, events, runners, task
+
+@events.init.add_listener
+def on_init(environment, **_kwargs):
+    if isinstance(environment.runner, runners.MasterRunner):
+        environment.events.worker_report.add_listener(interrupt)
+
+interrupted = False
+
+def interrupt(data, **_kwargs):
+    # Runs in the greenlet that receives messages from workers
+    global interrupted
+    if data["user_count"] and not interrupted:
+        interrupted = True
+        os.kill(os.getpid(), signal.SIGINT)
+
+class AnyUser(User):
+    wait_time = constant(1)
+
+    @task
+    def my_task(self):
+        pass
+"""
+        with mock_locustfile(content=content) as mocked:
+            with TestProcess(
+                f"locust -f {mocked.file_path} --processes 2 --headless", sigint_on_exit=False, join_timeout=5
+            ) as tp:
+                tp.expect("Shutting down (exit code 0)")
+                tp.expect("The last worker quit, stopping test")
+            tp.not_expect_any("Traceback")
 
     @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
     def test_workers_shut_down_if_master_is_gone(self):

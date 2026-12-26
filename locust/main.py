@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 version = locust.__version__
 
 # Options to ignore when using a custom shape class without `use_common_options=True`
-# See: https://docs.locust.io/en/stable/custom-load-shape.html#use-common-options
+# See: https://docs.locust.io/en/stable/configuration.html#use-common-options
 COMMON_OPTIONS = {
     "num_users": "users",
     "spawn_rate": "spawn-rate",
@@ -231,6 +231,8 @@ def main():
                 options.csv_prefix = None
                 options.stats_history_enabled = False
                 options.html_file = None
+                options.json = False
+                options.json_file = None
                 options.print_stats = None
                 break
         else:
@@ -386,7 +388,7 @@ See https://github.com/locustio/locust/wiki/Installation#increasing-maximum-numb
     ):
         logger.warning(
             "--run-time, --users or --spawn-rate have no impact on LoadShapes unless the shape class explicitly reads them. "
-            "See: docs.locust.io/en/stable/custom-load-shape.html#use-common-options"
+            "See: docs.locust.io/en/stable/configuration.html#use-common-options"
         )
         ignored = [f"--{arg}" for opt, arg in COMMON_OPTIONS.items() if getattr(options, opt, None)]
         logger.warning(f"The following option(s) will be ignored: {', '.join(ignored)}")
@@ -476,6 +478,7 @@ See https://github.com/locustio/locust/wiki/Installation#increasing-maximum-numb
             delayed_start=True,
             userclass_picker_is_active=options.class_picker,
             build_path=options.build_path,
+            allowed_hosts=options.web_allowed_hosts,
         )
     else:
         web_ui = None
@@ -521,6 +524,9 @@ See https://github.com/locustio/locust/wiki/Installation#increasing-maximum-numb
             runner.quit()
 
     def spawn_run_time_quit_greenlet():
+        # A gevent timer counts from the loop's cached clock, which is stale by however long we have been running
+        # without yielding to the loop (e.g. while importing a slow locustfile). Refresh it, or the run is cut short.
+        gevent.get_hub().loop.update_now()
         gevent.spawn_later(options.run_time, stop_and_optionally_quit).link_exception(greenlet_exception_handler)
 
     headless_master_greenlet = None
@@ -585,6 +591,21 @@ See https://github.com/locustio/locust/wiki/Installation#increasing-maximum-numb
 
     if options.csv_prefix:
         gevent.spawn(stats_csv_writer.stats_writer).link_exception(greenlet_exception_handler)
+
+    hub = gevent.get_hub()
+
+    def sig_int_handler(signum, frame):
+        # Python raises KeyboardInterrupt in whatever greenlet happens to be running. If that is not the main one, its
+        # work is lost (e.g. it stops receiving stats from workers) and a traceback is printed, so pass it on to the
+        # main greenlet instead. A second CTRL+C interrupts immediately, in case the running greenlet never yields.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        if gevent.getcurrent() is hub.parent:
+            raise KeyboardInterrupt
+        hub.loop.run_callback(hub.parent.throw, KeyboardInterrupt)
+
+    # Handlers can only be set from the main thread. Leave it alone if the locustfile has installed its own.
+    if hub.main_hub and signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, sig_int_handler)
 
     if options.headless:
         start_automatic_run()

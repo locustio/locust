@@ -27,6 +27,12 @@ class NonMarkovTaskTransitionError(LocustError):
     pass
 
 
+class NoTransitionsError(LocustError):
+    """Raised when a task in a MarkovTaskSet has no transition with a positive weight."""
+
+    pass
+
+
 class MarkovTaskTagError(LocustError):
     """Raised when tags are used with Markov tasks, which is unsupported."""
 
@@ -183,6 +189,25 @@ def validate_transitions(tasks: list, class_dict: dict, classname: str):
                 )
 
 
+def validate_has_transitions(tasks: list, classname: str):
+    """
+    Validates that every Markov task has at least one transition with a positive weight.
+
+    A transition with a weight of 0 is never taken, so a task whose transitions all have such weights
+    would leave a user that reaches it without a next task.
+
+    :param tasks: List of Markov tasks to validate
+    :param classname: Name of the class being validated (for error messages)
+    :raises NoTransitionsError: If a task has no transition with a positive weight
+    """
+    for task in tasks:
+        if not to_weighted_list(task.transitions):
+            raise NoTransitionsError(
+                f"{classname}.{task.__name__} needs at least one transition with a weight above 0, "
+                + "otherwise a user that reaches it has no next task."
+            )
+
+
 def validate_no_unreachable_tasks(tasks: list, class_dict: dict, classname: str):
     """
     Checks for and warns about unreachable Markov tasks in a MarkovTaskSet.
@@ -266,6 +291,7 @@ def validate_markov_chain(tasks: list, class_dict: dict, classname: str):
     """
     validate_has_markov_tasks(tasks, classname)
     validate_transitions(tasks, class_dict, classname)
+    validate_has_transitions(tasks, classname)
     validate_no_unreachable_tasks(tasks, class_dict, classname)
     for task in tasks:
         validate_task_name(task)
@@ -279,16 +305,26 @@ class MarkovTaskSetMeta(TaskSetMeta):
     """
 
     def __new__(mcs, classname, bases, class_dict):
+        cls = type.__new__(mcs, classname, bases, class_dict)
         if not class_dict.get("abstract"):
-            class_dict["abstract"] = False
+            cls.abstract = False
 
-            tasks = get_markov_tasks(class_dict)
-            validate_markov_chain(tasks, class_dict, classname)
-            class_dict["current"] = tasks[0]
+            # Like a TaskSet, a MarkovTaskSet inherits the tasks of its base classes. Collecting the attributes
+            # along the MRO, base classes first, resolves each name as attribute lookup does, so a task defined
+            # again in a subclass replaces the inherited one. The tasks keep the order they were first declared
+            # in, so the chain starts with the first task of the base class.
+            namespace = {}
+            for klass in reversed(cls.__mro__):
+                namespace.update(vars(klass))
+
+            tasks = get_markov_tasks(namespace)
+            validate_markov_chain(tasks, namespace, classname)
+            cls.current = tasks[0]
             for task in tasks:
-                task.transitions = to_weighted_list(task.transitions)
+                # Kept apart from the declared transitions, which a subclass validates again
+                task.weighted_transitions = to_weighted_list(task.transitions)
 
-        return type.__new__(mcs, classname, bases, class_dict)
+        return cls
 
 
 class MarkovTaskSet(TaskSet, metaclass=MarkovTaskSetMeta):
@@ -315,7 +351,7 @@ class MarkovTaskSet(TaskSet, metaclass=MarkovTaskSetMeta):
         """
         fn = self.current
 
-        transitions = getattr(fn, "transitions")
+        transitions = getattr(fn, "weighted_transitions")
         next = random.choice(transitions)
         self.current = getattr(self, next)
 

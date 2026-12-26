@@ -13,11 +13,12 @@ import time
 import zlib
 from base64 import b64encode
 from codecs import getincrementaldecoder
+from collections.abc import Mapping
 from contextlib import contextmanager
 from http.cookiejar import CookieJar
 from ssl import SSLError
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlparse, urlunparse
+from urllib.parse import urlencode, urlparse, urlunparse
 
 import gevent
 from charset_normalizer import detect
@@ -26,10 +27,11 @@ from geventhttpclient._parser import HTTPParseError
 from geventhttpclient.client import HTTPClientPool
 from geventhttpclient.header import Headers
 from geventhttpclient.response import HTTPConnectionClosed, HTTPSocketPoolResponse
-from geventhttpclient.useragent import CompatRequest, CompatResponse, ConnectionError, UserAgent
+from geventhttpclient.useragent import CompatRequest, CompatResponse, UserAgent
+from geventhttpclient.useragent import RequestError as ConnectionError  # rename for backwards compatibility
 
-# borrow requests's content-type header parsing
-from requests.utils import get_encoding_from_headers
+# borrow requests's content-type header and URL credentials parsing
+from requests.utils import get_auth_from_url, get_encoding_from_headers
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -53,7 +55,7 @@ if TYPE_CHECKING:
         json: Any
 
     class RESTKwargs(PostKwargs, total=False):
-        data: str | dict | None
+        data: str | dict | list | tuple | None
         json: Any
 
 
@@ -91,6 +93,17 @@ def _construct_basic_auth_str(username, password):
     if isinstance(password, str):
         password = password.encode("latin1")
     return "Basic " + b64encode(b":".join((username, password))).strip().decode("ascii")
+
+
+def _encode_form(data: Mapping | list | tuple) -> str:
+    """Encode a dict or a list of (key, value) pairs as a form, like requests does: a list value
+    is sent as one field per item ("arg=a&arg=b"), and a None value is left out"""
+    fields: list[tuple[Any, Any]] = []
+    for key, values in data.items() if isinstance(data, Mapping) else data:
+        if isinstance(values, (str, bytes)) or not hasattr(values, "__iter__"):
+            values = [values]
+        fields.extend((key, value) for value in values if value is not None)
+    return urlencode(fields)
 
 
 def insecure_ssl_context_factory():
@@ -135,7 +148,9 @@ class FastHttpSession:
         # Check for basic authentication
         if self.base_url:
             parsed_url = urlparse(self.base_url)
-            if parsed_url.username and parsed_url.password:
+            username, password = get_auth_from_url(self.base_url)
+            # either one can be blank, e.g. an API key as username and no password
+            if username or password:
                 # remove username and password from the base_url (keeping e.g. the brackets of an IPv6 host)
                 netloc = parsed_url.netloc.rpartition("@")[2]
                 self.base_url = str(
@@ -151,8 +166,7 @@ class FastHttpSession:
                     )
                 )
                 # store authentication header (we construct this by using _basic_auth_str() function from requests.auth)
-                # (credentials in a URL are percent-encoded)
-                self.auth_header = _construct_basic_auth_str(unquote(parsed_url.username), unquote(parsed_url.password))
+                self.auth_header = _construct_basic_auth_str(username, password)
 
     def _build_url(self, path: str) -> str:
         """prepend url with hostname unless it's already an absolute URL"""
@@ -199,9 +213,9 @@ class FastHttpSession:
     def request(
         self,
         method: str,
-        url: str,
+        url: str | bytes,
         name: str | None = None,
-        data: str | dict | None = None,
+        data: str | dict | list | tuple | None = None,
         catch_response: bool = False,
         stream: bool = False,
         headers: dict | None = None,
@@ -209,6 +223,8 @@ class FastHttpSession:
         json: Any = None,
         allow_redirects: bool = True,
         context: dict = {},
+        params: dict | None = None,
+        files: dict | None = None,
         **kwargs,
     ) -> ResponseContextManager:  # technically it can also return FastResponse
         """
@@ -226,7 +242,9 @@ class FastHttpSession:
             request to be marked as a fail based on the content of the response, even if the response
             code is ok (2xx). The opposite also works, one can use catch_response to catch a request
             and then mark it as successful even if the response code was not (i.e. 500 or 404).
-        :param data: (optional) String/bytes to send in the body of the request.
+        :param data: (optional) String/bytes to send in the body of the request, or a dict or a list of
+            (key, value) pairs to send as a form. Like HttpSession, a list value is sent as one field per
+            item, and a field whose value is None is left out.
         :param json: (optional) Json to send in the body of the request.
             Automatically sets Content-Type and Accept headers to "application/json".
             Only used if data is not set.
@@ -237,12 +255,27 @@ class FastHttpSession:
             Another side effect of setting stream to True is that the time for downloading the response
             content will not be accounted for in the request time that is reported by Locust.
         :param allow_redirects: (optional) Set to True by default.
+        :param params: (optional) Dictionary of query parameters to include in the request.
+        :param files: (optional) Dictionary of ``'name': file-like-objects`` for multipart upload.
         :return: A :py:class:`FastResponse <locust.contrib.fasthttp.FastResponse>` object if catch_response is False, and
             :py:class:`ResponseContextManager <locust.contrib.fasthttp.ResponseContextManager>` if True.
         """
+        # accept a bytes URL, as HttpSession and requests do, and record its name as text
+        if isinstance(url, bytes):
+            url = url.decode("utf-8")
+
         # if group name has been set and no name parameter has been passed in; set the name parameter to group_name
         if self.request_name and not name:
             name = self.request_name
+
+        if isinstance(params, dict):
+            # geventhttpclient merges any extra keyword arguments into the params mapping it is given,
+            # so pass a copy rather than modifying the caller's dict in place
+            params = dict(params)
+        if params is not None:
+            kwargs["params"] = params
+        if files is not None:
+            kwargs["files"] = files
 
         # prepend url with hostname unless it's already an absolute URL
         built_url = self._build_url(url)
@@ -267,13 +300,25 @@ class FastHttpSession:
             if "Accept" not in headers and "accept" not in headers:
                 headers["Accept"] = "application/json"
 
+        if isinstance(data, (Mapping, list, tuple)) and not files:
+            # geventhttpclient would send a list value as its repr ("arg=['a', 'b']") and a None value
+            # as "None", and fails on a list of pairs, so encode the form here
+            data = _encode_form(data)
+            if "Content-Type" not in headers and "content-type" not in headers:
+                headers["Content-Type"] = "application/x-www-form-urlencoded; charset=utf-8"
+
         if not allow_redirects:
             old_redirect_response_codes = self.client.redirect_response_codes
             self.client.redirect_response_codes = frozenset()  # type: ignore
 
         start_perf_counter = time.perf_counter()
-        # send request, and catch any exceptions
-        response = self._send_request_safe_mode(method, built_url, payload=data, headers=headers, **kwargs)
+        try:
+            # send request, and catch any exceptions
+            response = self._send_request_safe_mode(method, built_url, payload=data, headers=headers, **kwargs)
+        finally:
+            # restore redirects even if sending raised, or every later request on this session would ignore them
+            if not allow_redirects:
+                self.client.redirect_response_codes = old_redirect_response_codes  # type: ignore
         request_meta = {
             "request_type": method,
             "name": name or url,
@@ -283,9 +328,6 @@ class FastHttpSession:
             "start_time": start_time,
             "url": built_url,  # this is a small deviation from HttpSession, which gets the final (possibly redirected) URL
         }
-
-        if not allow_redirects:
-            self.client.redirect_response_codes = old_redirect_response_codes  # type: ignore
 
         request_meta["response_length"] = 0  # default value, if length cannot be determined
 
@@ -331,9 +373,10 @@ class FastHttpSession:
         """Sends a GET request"""
         return self.request("GET", url, **kwargs)
 
-    def iter_lines(self, url: str, method: str = "GET", **kwargs) -> Generator[str]:
+    def iter_lines(self, url: str, method: str = "GET", **kwargs: Unpack[RESTKwargs]) -> Generator[str]:
         """Sends a iter_lines request for streaming responses"""
-        response = self.request(method, url, stream=True, **kwargs)
+        kwargs["stream"] = True
+        response = self.request(method, url, **kwargs)
         response.raise_for_status()
 
         decoder = getincrementaldecoder("utf-8")(errors="replace")
@@ -358,17 +401,21 @@ class FastHttpSession:
         """Sends a OPTIONS request"""
         return self.request("OPTIONS", url, **kwargs)
 
-    def patch(self, url: str, data: str | dict | None = None, **kwargs: Unpack[PatchKwargs]) -> ResponseContextManager:
+    def patch(
+        self, url: str, data: str | dict | list | tuple | None = None, **kwargs: Unpack[PatchKwargs]
+    ) -> ResponseContextManager:
         """Sends a PATCH request"""
         return self.request("PATCH", url, data=data, **kwargs)
 
     def post(
-        self, url: str, data: str | dict | None = None, json: Any = None, **kwargs: Unpack[PostKwargs]
+        self, url: str, data: str | dict | list | tuple | None = None, json: Any = None, **kwargs: Unpack[PostKwargs]
     ) -> ResponseContextManager:
         """Sends a POST request"""
         return self.request("POST", url, data=data, json=json, **kwargs)
 
-    def put(self, url: str, data: str | dict | None = None, **kwargs: Unpack[PutKwargs]) -> ResponseContextManager:
+    def put(
+        self, url: str, data: str | dict | list | tuple | None = None, **kwargs: Unpack[PutKwargs]
+    ) -> ResponseContextManager:
         """Sends a PUT request"""
         return self.request("PUT", url, data=data, **kwargs)
 
@@ -468,6 +515,46 @@ class FastRequest(CompatRequest):
         return self.payload
 
 
+class _StreamDecompressor:
+    """Decompresses a streamed body chunk by chunk, for the encodings that
+    geventhttpclient's ``CompatResponse.content`` decompresses all at once."""
+
+    def __init__(self, content_encoding: str):
+        self._encoding = content_encoding
+        self._zlib = zlib.decompressobj(16 + zlib.MAX_WBITS) if content_encoding == "gzip" else None
+        self._brotli = None
+        if content_encoding == "br":
+            import brotli  # a geventhttpclient dependency, used the same way for .content
+
+            self._brotli = brotli.Decompressor()
+        self._deflate_start = b""
+
+    def decompress(self, chunk: bytes) -> bytes:
+        if self._brotli is not None:
+            return self._brotli.process(chunk)
+        if self._encoding == "deflate" and self._zlib is None:
+            # "deflate" bodies are zlib-wrapped, or raw deflate from some servers.
+            # Tell them apart by the zlib (RFC 1950) header in the first two bytes.
+            self._deflate_start += chunk
+            if len(self._deflate_start) < 2:
+                return b""
+            cmf, flg = self._deflate_start[0], self._deflate_start[1]
+            wrapped = (cmf & 0x0F) == 8 and ((cmf << 8) | flg) % 31 == 0
+            self._zlib = zlib.decompressobj(zlib.MAX_WBITS if wrapped else -zlib.MAX_WBITS)
+            chunk, self._deflate_start = self._deflate_start, b""
+        if self._zlib is not None:
+            return self._zlib.decompress(chunk)
+        return chunk
+
+    def flush(self) -> bytes:
+        if self._encoding == "deflate" and self._zlib is None:
+            if not self._deflate_start:
+                return b""
+            self._zlib = zlib.decompressobj(-zlib.MAX_WBITS)
+            return self._zlib.decompress(self._deflate_start) + self._zlib.flush()
+        return self._zlib.flush() if self._zlib is not None else b""
+
+
 class FastResponse(CompatResponse):
     headers: Headers | None = None  # type: ignore
     """Dict like object containing the response headers"""
@@ -510,7 +597,7 @@ class FastResponse(CompatResponse):
         return str(self.content, str(self.encoding), errors="replace")
 
     @property
-    def url(self) -> str | None:
+    def url(self) -> str | None:  # type: ignore
         """
         Get "response" URL, which is the same as the request URL. This is a small deviation from HttpSession, which gets the final (possibly redirected) URL.
         """
@@ -519,11 +606,11 @@ class FastResponse(CompatResponse):
 
         return None
 
-    def json(self) -> dict:
+    def json(self, **kwargs) -> dict:
         """
         Parses the response as json and returns a dict
         """
-        return json.loads(self.text)  # type: ignore
+        return json.loads(self.text, **kwargs)  # type: ignore
 
     def raise_for_status(self):
         """Raise any connection errors that occurred during the request"""
@@ -541,9 +628,27 @@ class FastResponse(CompatResponse):
         :param `decode_content`: Whether to decode the content (from bytes to string)
 
         :return: A generator that produces one chunk at a time
+
+        Like ``requests``, a gzip, deflate or br encoded body is decompressed first.
+        The session asks for these encodings by default.
         """
         if not self._response:
             raise LocustError("Cannot iterate content on a response without _response attribute")
+
+        try:
+            content_encoding = self.headers.getlist("content-encoding")[0].strip().lower()
+        except (AttributeError, IndexError):
+            content_encoding = "identity"
+        decompressor = _StreamDecompressor(content_encoding)
+
+        def decoded(chunk: bytes) -> str | bytes:
+            if decode_content:
+                try:
+                    return chunk.decode("utf-8")
+                except UnicodeDecodeError:
+                    # If decoding fails, preserve the data in byte format.
+                    pass
+            return chunk
 
         while True:
             try:
@@ -551,16 +656,14 @@ class FastResponse(CompatResponse):
                 if not chunk:
                     break
 
-                if decode_content and isinstance(chunk, bytes):
-                    try:
-                        chunk = chunk.decode("utf-8")
-                    except UnicodeDecodeError:
-                        # If decoding fails, preserve the data in byte format.
-                        pass
-
-                yield chunk
+                chunk = decompressor.decompress(chunk)
+                if chunk:
+                    yield decoded(chunk)
             except (HTTPConnectionClosed, ConnectionError):
                 break
+
+        if tail := decompressor.flush():
+            yield decoded(tail)
 
     @property
     def status_code(self) -> int:
@@ -572,8 +675,8 @@ class FastResponse(CompatResponse):
 
     @property
     def ok(self):
-        """Returns True if :attr:`status_code` is less than 400, False if not."""
-        return self.status_code < 400
+        """Returns True if :attr:`status_code` is between 100 and 399 and no error occurred, False if not."""
+        return 100 <= self.status_code < 400 and getattr(self, "error", None) is None
 
     def _content(self):  # type: ignore
         if self.headers is None:
@@ -626,6 +729,9 @@ class LocustUserAgent(UserAgent):
     request_type = FastRequest
     valid_response_codes = frozenset([200, 201, 202, 203, 204, 205, 206, 207, 208, 226, 301, 302, 303, 304, 307, 308])
     redirect_response_codes = frozenset([301, 302, 303, 307, 308])
+    # Leave out a header that is set to None, like HttpSession (requests) does, also when it overrides
+    # one of the default headers. geventhttpclient would raise a TypeError instead.
+    drop_none_headers = True
 
     def __init__(self, client_pool: HTTPClientPool | None = None, **kwargs):
         super().__init__(**kwargs)

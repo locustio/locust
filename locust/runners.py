@@ -675,6 +675,7 @@ class MasterRunner(DistributedRunner):
         self.worker_index_max = 0
 
         self.clients = WorkerNodes()
+        self._stopped_clients: set[str] = set()
         try:
             self.server = rpc.Server(master_bind_host, master_bind_port)
         except RPCError as e:
@@ -1031,8 +1032,10 @@ class MasterRunner(DistributedRunner):
                             f"A worker ({client_id}) running a different version ({msg.data}) connected, master version is {__version__}"
                         )
                 self.send_message("ack", client_id=client_id, data={"index": self.get_worker_index(client_id)})
-                self.environment.events.worker_connect.fire(client_id=msg.node_id)
                 client_already_connected = client_id in self.clients
+                if not client_already_connected and client_id not in self._stopped_clients:
+                    self.environment.events.worker_connect.fire(client_id=msg.node_id)
+                self._stopped_clients.discard(client_id)
                 self.clients[client_id] = WorkerNode(client_id, heartbeat_liveness=HEARTBEAT_LIVENESS)
                 if self._users_dispatcher is not None:
                     self._users_dispatcher.add_worker(worker_node=self.clients[client_id])
@@ -1076,7 +1079,8 @@ class MasterRunner(DistributedRunner):
                         if is_url(filename):
                             locustfiles.append(filename)
                         else:
-                            with open(filename) as f:
+                            # Workers write the contents back as UTF-8 (see parse_locustfiles_from_master)
+                            with open(filename, encoding="utf-8") as f:
                                 filename = os.path.basename(filename)
                                 file_contents = f.read()
 
@@ -1102,6 +1106,7 @@ class MasterRunner(DistributedRunner):
                     return
                 client = self.clients[msg.node_id]
                 del self.clients[msg.node_id]
+                self._stopped_clients.add(msg.node_id)
                 if self._users_dispatcher is not None:
                     self._users_dispatcher.remove_worker(client)
                     if not self._users_dispatcher.dispatch_in_progress and self.state == STATE_RUNNING:
@@ -1155,6 +1160,7 @@ class MasterRunner(DistributedRunner):
             case "logs":
                 self.environment.update_worker_logs(msg.data)
             case "quit":
+                self._stopped_clients.discard(msg.node_id)
                 if msg.node_id in self.clients:
                     client = self.clients[msg.node_id]
                     del self.clients[msg.node_id]
@@ -1394,10 +1400,12 @@ class WorkerRunner(DistributedRunner):
                     default_parser = argument_parser.get_empty_argument_parser()
                     argument_parser.setup_parser_arguments(default_parser)
                     self.environment.parsed_options = default_parser.parse(args=[])
+                # once per spawn message, not per option: parsing the whole argument parser blocks the event loop
+                default_args = argument_parser.default_args_dict() if job["parsed_options"] else {}
                 custom_args_from_master = {
                     k: v
                     for k, v in job["parsed_options"].items()
-                    if k not in argument_parser.default_args_dict()
+                    if k not in default_args
                     # these settings are sometimes needed on workers
                     or k in ["expect_workers", "tags", "exclude_tags"]
                 }

@@ -191,7 +191,8 @@ to log out.
 
 .. note::
 
-    MarkovTaskSets require at least one task with transitions defined. All tasks must eventually be reachable from the
+    MarkovTaskSets require at least one task with transitions defined, and each task needs at least one transition
+    with a weight above 0 (a transition with weight 0 is never taken). All tasks must eventually be reachable from the
     first task, and tags are not supported with MarkovTaskSets as they could make the Markov chain invalid.
 
 .. code-block:: python
@@ -263,4 +264,37 @@ MarkovTaskSet provides two decorators for defining transitions between tasks:
          @transitions(["task_a", ("task_b", 2)])
          def current_task(self):
              pass
-   
+
+Subclassing
+-----------
+
+Like other TaskSets, a MarkovTaskSet inherits the tasks and transitions of its base classes. A subclass can add
+tasks, or replace one by defining a method with the same name. The chain starts with the first task that was
+declared, which is the first task of the base class. Setting ``abstract = True`` on a base class skips the validation
+of its own chain, so it can leave tasks for its subclasses to define:
+
+.. code-block:: python
+
+    class BrowsingBehavior(MarkovTaskSet):
+        abstract = True
+
+        @transition("view_product")
+        def browse_catalog(self):
+            self.client.get("/catalog")
+
+        @transitions({"browse_catalog": 1, "checkout": 1})
+        def view_product(self):
+            self.client.get("/product/1")
+
+    class GuestBehavior(BrowsingBehavior):
+        @transition("browse_catalog")
+        def checkout(self):
+            self.client.post("/checkout/guest")
+
+    class MemberBehavior(BrowsingBehavior):
+        def on_start(self):
+            self.client.post("/login", json={"username": "foo", "password": "bar"})
+
+        @transition("browse_catalog")
+        def checkout(self):
+            self.client.post("/checkout")

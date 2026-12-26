@@ -5,7 +5,7 @@ from locust import LoadTestShape, constant, stats
 from locust.argument_parser import get_parser
 from locust.env import Environment
 from locust.log import LogReader
-from locust.runners import Runner
+from locust.runners import STATE_INIT, Runner
 from locust.stats import StatsCSVFileWriter
 from locust.user import User, task
 from locust.web import WebUI
@@ -52,7 +52,6 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
         self.stats = self.environment.stats
 
         self.web_ui = self.environment.create_web_ui("127.0.0.1", 0)
-        self.web_ui.app.view_functions["locust.request_stats"].clear_cache()
         gevent.sleep(0.01)
         self.web_port = self.web_ui.server.server_port
 
@@ -227,6 +226,18 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
         self.assertEqual(0, self.stats.get("/test", "GET").num_requests)
         self.assertEqual(0, self.stats.get("/test", "GET").num_failures)
 
+    def test_reset_stats_clears_the_cached_request_stats(self):
+        self.stats.log_request("GET", "/test", 120, 5612)
+        response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port)
+        self.assertEqual(1, response.json()["stats"][-1]["num_requests"])
+
+        response = requests.post("http://127.0.0.1:%i/stats/reset" % self.web_port)
+        self.assertEqual(200, response.status_code)
+
+        # /stats/requests is memoized, but a reset must be visible right away
+        response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port)
+        self.assertEqual(0, response.json()["stats"][-1]["num_requests"])
+
     def test_exceptions(self):
         try:
             raise Exception("A cool test exception")
@@ -260,6 +271,85 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
         self.assertEqual(2, len(rows))
         self.assertEqual("Test exception", rows[1][1])
         self.assertEqual(2, int(rows[1][0]), "Exception count should be 2")
+
+    def test_cross_origin_writes_are_rejected(self):
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task(1)
+            def my_task(self):
+                pass
+
+        self.environment.user_classes = [MyUser]
+        self.environment.web_ui.parsed_options = get_parser().parse_args()
+        url = "http://127.0.0.1:%i/swarm" % self.web_port
+        data = {"user_count": 5, "spawn_rate": 5, "host": "https://localhost"}
+        for headers in (
+            {"Origin": "https://attacker.example"},
+            {"Origin": "http://127.0.0.1:1"},
+            {"Origin": "null"},
+            {"Sec-Fetch-Site": "cross-site"},
+        ):
+            response = requests.post(url, data=data, headers=headers)
+            self.assertEqual(403, response.status_code, headers)
+        self.assertEqual(STATE_INIT, self.environment.runner.state)
+        response = requests.post(
+            "http://127.0.0.1:%i/stop" % self.web_port, headers={"Origin": "https://attacker.example"}
+        )
+        self.assertEqual(403, response.status_code)
+
+    def test_same_origin_and_non_browser_writes_are_allowed(self):
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task(1)
+            def my_task(self):
+                pass
+
+        self.environment.user_classes = [MyUser]
+        self.environment.web_ui.parsed_options = get_parser().parse_args()
+        url = "http://127.0.0.1:%i/swarm" % self.web_port
+        data = {"user_count": 5, "spawn_rate": 5, "host": "https://localhost"}
+        response = requests.post(
+            url, data=data, headers={"Origin": "http://127.0.0.1:%i" % self.web_port, "Sec-Fetch-Site": "same-origin"}
+        )
+        self.assertEqual(200, response.status_code)
+        self.environment.runner.stop()
+        response = requests.post(url, data=data)
+        self.assertEqual(200, response.status_code)
+
+    def test_rebound_host_header_writes_are_rejected(self):
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task(1)
+            def my_task(self):
+                pass
+
+        self.environment.user_classes = [MyUser]
+        self.environment.web_ui.parsed_options = get_parser().parse_args()
+        url = "http://127.0.0.1:%i/swarm" % self.web_port
+        data = {"user_count": 5, "spawn_rate": 5, "host": "https://localhost"}
+        # A DNS-rebound page is same-origin with itself: Origin matches Host, both carry the attacker's name.
+        rebound = "attacker.example:%i" % self.web_port
+        response = requests.post(
+            url,
+            data=data,
+            headers={"Host": rebound, "Origin": "http://" + rebound, "Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertEqual(403, response.status_code)
+        self.assertEqual(STATE_INIT, self.environment.runner.state)
+        # Reads are not affected.
+        response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port, headers={"Host": rebound})
+        self.assertEqual(200, response.status_code)
+
+        for host in ("localhost:%i" % self.web_port, "[::1]:%i" % self.web_port, "10.0.0.5:%i" % self.web_port):
+            self.assertTrue(self.web_ui._is_allowed_host(host), host)
+        self.assertFalse(self.web_ui._is_allowed_host("locust.internal:%i" % self.web_port))
+        self.web_ui.allowed_hosts.add("locust.internal")
+        self.assertTrue(self.web_ui._is_allowed_host("Locust.Internal:%i" % self.web_port))
+        response = requests.post(url, data=data, headers={"Host": "locust.internal:%i" % self.web_port})
+        self.assertEqual(200, response.status_code)
 
     def test_swarm_host_value_specified(self):
         class MyUser(User):
@@ -1043,6 +1133,38 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
         response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port)
         self.assertEqual("stopped", response.json()["state"])
 
+    def test_run_time_stops_ramp_up_in_progress(self):
+        # MasterRunner.start() runs the whole ramp-up in the /swarm greenlet, so when the run time
+        # expires that greenlet has to be killed, like /stop does, or it keeps spawning users
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task(1)
+            def my_task(self):
+                pass
+
+        spawned = []
+
+        def ramp_up(user_count, spawn_rate, wait=False):
+            for i in range(user_count):
+                spawned.append(i)
+                gevent.sleep(1 / spawn_rate)
+
+        self.environment.user_classes = [MyUser]
+        self.environment.web_ui.parsed_options = get_parser().parse_args()
+        with patch.object(self.environment.runner, "start", side_effect=ramp_up):
+            response = requests.post(
+                "http://127.0.0.1:%i/swarm" % self.web_port,
+                data={"user_count": 100, "spawn_rate": 10, "host": "https://localhost", "run_time": "1s"},
+            )
+            self.assertEqual(200, response.status_code)
+            gevent.sleep(1.5)
+            spawned_at_stop = len(spawned)
+            self.assertLess(spawned_at_stop, 100)
+            gevent.sleep(0.5)
+            self.assertEqual(spawned_at_stop, len(spawned))
+            self.assertIsNone(self.web_ui._swarm_greenlet)
+
     def test_stop_cancels_run_time_timer(self):
         class MyUser(User):
             wait_time = constant(1)
@@ -1423,7 +1545,11 @@ class TestWebUIFullHistory(LocustTestCase, _HeaderCheckMixin):
 
         parser = get_parser(default_config_files=[])
         self.environment.parsed_options = parser.parse_args(
-            ["--csv", os.path.join(self.STATS_BASE_DIR, self.STATS_BASE_NAME), "--csv-full-history"]
+            [
+                "--csv",
+                os.path.join(self.STATS_BASE_DIR, self.STATS_BASE_NAME),
+                "--csv-full-history",
+            ]
         )
         self.stats = self.environment.stats
         self.stats.CSV_STATS_INTERVAL_SEC = 0.02

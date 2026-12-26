@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import locust
-from locust import LoadTestShape, __version__, constant, runners
+from locust import LoadTestShape, __version__, argument_parser, constant, runners
 from locust.argument_parser import get_parser
 from locust.dispatch import UsersDispatcher
 from locust.env import Environment
@@ -1052,6 +1052,7 @@ class TestMasterWorkerRunners(LocustTestCase):
         as it does in standalone mode, without the quotes of the message's repr().
         """
 
+    def test_worker_connect_event_not_refired_on_stop(self) -> None:
         class TestUser(User):
             wait_time = constant(0.1)
 
@@ -1079,6 +1080,36 @@ class TestMasterWorkerRunners(LocustTestCase):
 
         error_names = [error.to_name() for error in master_env.runner.stats.errors.values()]
         self.assertEqual(['GET /: it\'s "bad"'], error_names)
+            def noop(self):
+                pass
+
+        with mock.patch("locust.runners.WORKER_REPORT_INTERVAL", new=0.1):
+            master_env = Environment(user_classes=[TestUser])
+            worker_connect_events: list[str] = []
+            master_env.events.worker_connect.add_listener(lambda client_id: worker_connect_events.append(client_id))
+
+            master = master_env.create_master_runner("*", 0)
+            try:
+                sleep(0)
+                worker_env = Environment(user_classes=[TestUser])
+                worker = worker_env.create_worker_runner("127.0.0.1", master.server.port)
+
+                sleep(0.1)
+                self.assertEqual([worker.client_id], worker_connect_events)
+
+                master.start(2, spawn_rate=2)
+                sleep(0.2)
+                self.assertEqual(2, worker.user_count)
+
+                master.stop()
+                ts = time.time()
+                while len(master.clients.ready) != 1:
+                    self.assertLessEqual(time.time() - ts, 5, "Worker did not become ready after stop")
+                    sleep(0.05)
+
+                self.assertEqual([worker.client_id], worker_connect_events)
+            finally:
+                master.quit()
 
     def test_distributed_rebalanced_integration_run(self):
         """
@@ -2392,6 +2423,33 @@ class TestMasterRunner(LocustRunnerTestCase):
             server.mocked_send(Message("quit", None, "zeh_fake_client3"))
             self.assertEqual(3, len(master.clients))
 
+    def test_worker_connect_event_only_fires_on_new_connection(self) -> None:
+        with mock.patch("locust.rpc.rpc.Server", mocked_rpc()) as server:
+            worker_connect_events: list[str] = []
+            self.environment.events.worker_connect.add_listener(
+                lambda client_id: worker_connect_events.append(client_id)
+            )
+            master = self.get_runner()
+
+            # Initial connection fires worker_connect
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            self.assertEqual(["fake_client1"], worker_connect_events)
+
+            # Duplicate client_ready (e.g. startup retry) does not re-fire worker_connect
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            self.assertEqual(["fake_client1"], worker_connect_events)
+
+            # Stopping a test and reporting ready again does not re-fire worker_connect
+            server.mocked_send(Message("client_stopped", None, "fake_client1"))
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            self.assertEqual(1, len(master.clients))
+            self.assertEqual(["fake_client1"], worker_connect_events)
+
+            # Quitting and reconnecting does fire worker_connect again
+            server.mocked_send(Message("quit", None, "fake_client1"))
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            self.assertEqual(["fake_client1", "fake_client1"], worker_connect_events)
+
     def test_worker_connect_with_special_versions(self):
         with mock.patch("locust.rpc.rpc.Server", mocked_rpc()) as server:
             master = self.get_runner()
@@ -3702,6 +3760,87 @@ class TestWorkerRunner(LocustTestCase):
             worker.user_greenlets.join()
             # check that locust user did not get to finish
             self.assertEqual(1, MyTestUser._test_state)
+
+    def test_spawn_message_builds_default_args_once(self):
+        # Building the default args parses the whole argument parser, which blocks
+        # the worker's event loop, so a spawn message must do it exactly once.
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task
+            def my_task(self):
+                pass
+
+        # the worker's own options, which built-in options from the master must not override
+        worker_options = get_parser().parse_args(["--master-port", "5558"])
+        parsed_options = argument_parser.default_args_dict()
+        parsed_options["master_port"] = 9999
+        # one of the built-in options that workers do take from the master
+        parsed_options["expect_workers"] = 7
+        parsed_options["my_custom_argument"] = "custom value"
+
+        with mock.patch("locust.rpc.rpc.Client", mocked_rpc()) as client:
+            worker = self.get_runner(
+                environment=Environment(parsed_options=worker_options), user_classes=[MyUser], client=client
+            )
+            with mock.patch(
+                "locust.argument_parser.default_args_dict", wraps=argument_parser.default_args_dict
+            ) as default_args_dict:
+                client.mocked_send(
+                    Message(
+                        "spawn",
+                        {
+                            "timestamp": 1605538584,
+                            "user_classes_count": {"MyUser": 1},
+                            "host": "",
+                            "stop_timeout": None,
+                            "parsed_options": parsed_options,
+                        },
+                        "dummy_client_id",
+                    )
+                )
+                self.assertTrue(client.get_messages("spawning"))
+                worker.spawning_greenlet.join()
+
+            self.assertEqual(1, default_args_dict.call_count)
+            options = worker.environment.parsed_options
+            self.assertEqual("custom value", options.my_custom_argument)
+            self.assertEqual(7, options.expect_workers)
+            self.assertEqual(5558, options.master_port)
+            worker.quit()
+
+    def test_spawn_message_without_options_does_not_build_default_args(self):
+        # A master without parsed options sends an empty dict in every spawn message.
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task
+            def my_task(self):
+                pass
+
+        with mock.patch("locust.rpc.rpc.Client", mocked_rpc()) as client:
+            worker = self.get_runner(environment=Environment(), user_classes=[MyUser], client=client)
+            with mock.patch(
+                "locust.argument_parser.default_args_dict", wraps=argument_parser.default_args_dict
+            ) as default_args_dict:
+                client.mocked_send(
+                    Message(
+                        "spawn",
+                        {
+                            "timestamp": 1605538584,
+                            "user_classes_count": {"MyUser": 1},
+                            "host": "",
+                            "stop_timeout": None,
+                            "parsed_options": {},
+                        },
+                        "dummy_client_id",
+                    )
+                )
+                self.assertTrue(client.get_messages("spawning"))
+                worker.spawning_greenlet.join()
+
+            default_args_dict.assert_not_called()
+            worker.quit()
 
     def test_spawn_message_with_older_timestamp_is_rejected(self):
         class MyUser(User):

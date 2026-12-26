@@ -1,5 +1,5 @@
 from locust import FastHttpUser
-from locust.contrib.fasthttp import FastHttpSession, _construct_basic_auth_str
+from locust.contrib.fasthttp import ErrorResponse, FastHttpSession, FastRequest, FastResponse, _construct_basic_auth_str
 from locust.exception import (
     CatchResponseError,
     InterruptTaskSet,
@@ -13,10 +13,13 @@ from locust.exception import (
 from locust.user import TaskSet, task
 from locust.util.load_locustfile import is_user_class
 
+import gzip
+import random
 import socket
 import time
+import zlib
 from tempfile import NamedTemporaryFile
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import gevent
 from gevent.pywsgi import WSGIServer
@@ -54,6 +57,19 @@ class TestFastHttpSession(WebserverTestCase):
             client.get("/ultra_fast")
         self.assertEqual(1, self.runner.stats.get("outer", "GET").num_requests)
         self.assertIsNone(client.request_name)
+
+    def test_params_dict_is_not_modified(self):
+        s = self.get_client()
+        params = {"arg": "hello"}
+        r = s.get("/get_arg", params=params, other="extra")
+        self.assertEqual("hello", r.text)
+        self.assertEqual({"arg": "hello"}, params)
+
+    def test_unknown_kwargs_are_still_sent_as_query_parameters(self):
+        # backwards compatibility: geventhttpclient sends unknown keyword arguments as request parameters
+        s = self.get_client()
+        r = s.get("/get_arg", arg="from-kwarg")
+        self.assertEqual("from-kwarg", r.text)
 
     def test_rename_request_restores_existing_name(self):
         client = self.get_client()
@@ -233,6 +249,15 @@ class TestFastHttpSession(WebserverTestCase):
         self.assertEqual(1, post_stats.num_requests)
         self.assertEqual(0, get_stats.num_requests)
 
+    def test_allow_redirects_false_is_reset_when_the_request_raises(self):
+        s = self.get_client()
+        with patch.object(s.client, "urlopen", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                s.get("/redirect", allow_redirects=False)
+        r = s.get("/redirect")
+        self.assertEqual(200, r.status_code)
+        self.assertNotIn("location", r.headers)
+
     def test_cookie(self):
         s = self.get_client()
         r = s.post("/set_cookie?name=testcookie&value=1337")
@@ -275,6 +300,37 @@ class TestFastHttpSession(WebserverTestCase):
         self.assertEqual(200, r.status_code)
         self.assertEqual(r.request.body, '{"foo": "bar"}')
         self.assertEqual(r.request.headers.get("Content-Type"), "application/json")
+
+    def test_dict_payload_sends_a_list_value_as_one_field_per_item(self):
+        s = self.get_client()
+        r = s.post("/post", data={"arg": ["hello", "world"], "page": 2})
+        self.assertEqual(r.request.body, "arg=hello&arg=world&page=2")
+        self.assertEqual(r.request.headers.get("Content-Type"), "application/x-www-form-urlencoded; charset=utf-8")
+        # the server reads the first of the two arg fields
+        self.assertEqual("hello", r.text)
+
+    def test_list_of_pairs_payload_is_sent_as_a_form(self):
+        cases = [
+            ([("arg", "hello"), ("arg", "world"), ("page", 2)], "arg=hello&arg=world&page=2"),
+            ((("arg", "hello"), ("page", 2)), "arg=hello&page=2"),
+        ]
+        for data, body in cases:
+            with self.subTest(data=data):
+                # a new client for each case, so a request that fails halfway can't leave the next one waiting
+                r = self.get_client().post("/post", data=data)
+                self.assertEqual(200, r.status_code)
+                self.assertEqual(r.request.body, body)
+                self.assertEqual(
+                    r.request.headers.get("Content-Type"), "application/x-www-form-urlencoded; charset=utf-8"
+                )
+                self.assertEqual("hello", r.text)
+
+    def test_form_payload_leaves_out_none_values(self):
+        s = self.get_client()
+        r = s.post("/post", data={"arg": None, "page": 2, "tags": ["a", None]})
+        self.assertEqual(r.request.body, "page=2&tags=a")
+        # the server gets no arg field at all, not the text "None"
+        self.assertEqual("", r.text)
 
     def test_catch_response_fail_successful_request(self):
         s = self.get_client()
@@ -400,6 +456,24 @@ class TestFastHttpSession(WebserverTestCase):
         )
         self.assertEqual(s.client.clientpool.client_args["ssl_context_factory"], custom_ssl_context)
         self.assertNotEqual(s.client.clientpool.client_args["ssl_context_factory"], custom_context_with_wrong_option)
+
+    def test_response_ok(self):
+        client = self.get_client()
+        self.assertTrue(client.get("/ultra_fast").ok)
+        self.assertFalse(client.get("/fail").ok)
+
+        error_resp = ErrorResponse(FastRequest("GET", "http://127.0.0.1/"), ConnectionError("boom"))
+        self.assertEqual(0, error_resp.status_code)
+        self.assertFalse(error_resp.ok)
+
+        empty_resp = FastResponse(MagicMock(), request=FastRequest("GET", "http://127.0.0.1/"))
+        empty_resp._response = None
+        self.assertEqual(0, empty_resp.status_code)
+        self.assertFalse(empty_resp.ok)
+
+        failed_client = FastHttpSession("http://127.0.0.1:1", self.environment.events.request, user=None)
+        with failed_client.get("/", catch_response=True) as resp:
+            self.assertFalse(resp.ok)
 
 
 class TestRequestStatsWithWebserver(WebserverTestCase):
@@ -592,6 +666,25 @@ class TestFastHttpUserClass(WebserverTestCase):
         r = locust.client.get("/request_header_test", headers=headers)
         self.assertEqual("hello", r.text)
         self.assertEqual({"X-Header-Test": "hello"}, headers)
+
+    def test_client_leaves_out_headers_set_to_none(self):
+        # Like HttpSession, a header set to None is not sent, also when it overrides a default header
+        def application(environ, start_response):
+            sent = sorted(f"{key}={value}" for key, value in environ.items() if key.startswith("HTTP_X_"))
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            return ["\n".join(sent).encode()]
+
+        server = WSGIServer(("127.0.0.1", 0), application, log=None)
+        server.start()
+        self.addCleanup(server.stop)
+
+        class MyUser(FastHttpUser):
+            host = f"http://127.0.0.1:{server.server_port}"
+            default_headers = {"X-Default": "kept", "X-Dropped-Default": "dropped"}
+
+        locust = MyUser(self.environment)
+        r = locust.client.get("/", headers={"X-Given": "kept", "X-None": None, "X-Dropped-Default": None})
+        self.assertEqual("HTTP_X_DEFAULT=kept\nHTTP_X_GIVEN=kept", r.text)
 
     def test_client_get(self):
         class MyUser(FastHttpUser):
@@ -793,6 +886,46 @@ class TestFastHttpUserClass(WebserverTestCase):
                 self.assertEqual(1, stats.num_requests)
                 self.assertEqual(0, stats.num_failures)
 
+    def test_iter_lines_and_iter_content_decompress_encoded_responses(self):
+        import brotli  # geventhttpclient uses it to decompress "br" responses
+
+        # Random ids keep the compressed body far larger than one 1024-byte read
+        rng = random.Random(0)
+        body = "".join(f'{{"n": {i}, "id": "{rng.getrandbits(64):016x}", "text": "é界😀"}}\n' for i in range(1000))
+        body = body.encode()
+        raw_deflate = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        encoded = {
+            "identity": (None, body),
+            "gzip": ("gzip", gzip.compress(body)),
+            "deflate": ("deflate", zlib.compress(body)),
+            "raw_deflate": ("deflate", raw_deflate.compress(body) + raw_deflate.flush()),
+            "br": ("br", brotli.compress(body)),
+        }
+
+        def application(environ, start_response):
+            content_encoding, data = encoded[environ["PATH_INFO"].lstrip("/")]
+            headers = [("Content-Type", "application/x-ndjson")]
+            if content_encoding:
+                headers.append(("Content-Encoding", content_encoding))
+            start_response("200 OK", headers)
+            return [data]
+
+        server = WSGIServer(("127.0.0.1", 0), application, log=None)
+        server.start()
+        self.addCleanup(server.stop)
+
+        class StreamingUser(FastHttpUser):
+            host = f"http://127.0.0.1:{server.server_port}"
+
+        client = StreamingUser(self.environment).client
+        for name, (_, data) in encoded.items():
+            with self.subTest(name=name):
+                self.assertGreater(len(data), 4096)
+                lines = list(client.iter_lines(f"/{name}"))
+                self.assertEqual(body.decode().split("\n")[:-1], lines)
+                response = client.get(f"/{name}", stream=True)
+                self.assertEqual(body, b"".join(response.iter_content(decode_content=False)))
+
     def test_slow_redirect(self):
         s = FastHttpSession("http://127.0.0.1:%i" % self.port, self.environment.events.request, user=None)
         url = "/redirect?url=/redirect&delay=0.5"
@@ -800,6 +933,21 @@ class TestFastHttpUserClass(WebserverTestCase):
         stats = self.runner.stats.get(url, method="GET")
         self.assertEqual(1, stats.num_requests)
         self.assertGreater(stats.avg_response_time, 500)
+
+    def test_bytes_urls_reach_the_http_server(self):
+        # as with HttpSession (#3588)
+        for suffix in ("/ultra_fast", "/echo_target/café?q=hello", "/ultra_fast?query=value"):
+            for absolute in (False, True):
+                with self.subTest(suffix=suffix, absolute=absolute):
+                    s = FastHttpSession("http://127.0.0.1:%i" % self.port, self.environment.events.request, user=None)
+                    url = s.base_url + suffix if absolute else suffix
+                    response = s.get(url.encode("utf-8"))
+                    self.assertEqual(200, response.status_code)
+                    if "echo_target" in suffix:
+                        self.assertEqual("/echo_target/café", response.json()["path"])
+                    stats = self.runner.stats.get(url, "GET")
+                    self.assertEqual(1, stats.num_requests)
+                    self.assertEqual(0, stats.num_failures)
 
     def test_client_basic_auth(self):
         class MyUser(FastHttpUser):
@@ -836,6 +984,16 @@ class TestFastHttpUserClass(WebserverTestCase):
         locust = MyUser(self.environment)
         self.assertEqual("http://example.com", locust.client.base_url)
         self.assertEqual(_construct_basic_auth_str("locust", "p@ss/word"), locust.client.auth_header)
+
+    def test_client_basic_auth_blank_username_or_password(self):
+        for username, password in (("apikey", ""), ("", "token")):
+
+            class MyUser(FastHttpUser):
+                host = f"http://{username}:{password}@example.com"
+
+            locust = MyUser(self.environment)
+            self.assertEqual("http://example.com", locust.client.base_url)
+            self.assertEqual(_construct_basic_auth_str(username, password), locust.client.auth_header)
 
     def test_client_basic_auth_ipv6_host(self):
         class MyUser(FastHttpUser):

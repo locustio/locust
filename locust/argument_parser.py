@@ -174,14 +174,13 @@ def _parse_locustfile_path(path: str) -> list[str]:
         if not parsed_paths:
             sys.stderr.write(f"Could not find any locustfiles in directory '{path}'")
             sys.exit(1)
+    # If file exists add the abspath
+    elif os.path.exists(path) and path.endswith(".py"):
+        parsed_paths.append(os.path.abspath(path))
     else:
-        # If file exists add the abspath
-        if os.path.exists(path) and path.endswith(".py"):
-            parsed_paths.append(os.path.abspath(path))
-        else:
-            note_about_file_endings = "Ensure your locustfile ends with '.py' or is a directory with locustfiles. "
-            sys.stderr.write(f"Could not find '{path}'. {note_about_file_endings}See --help for available options.\n")
-            sys.exit(1)
+        note_about_file_endings = "Ensure your locustfile ends with '.py' or is a directory with locustfiles. "
+        sys.stderr.write(f"Could not find '{path}'. {note_about_file_endings}See --help for available options.\n")
+        sys.exit(1)
 
     return parsed_paths
 
@@ -429,6 +428,18 @@ def positive_integer(string) -> int:
     return value
 
 
+def non_negative_int(string) -> int:
+    try:
+        value = int(string)
+    except ValueError:
+        raise configargparse.ArgumentTypeError(f"invalid int value: '{string}'")
+
+    if value < 0:
+        raise configargparse.ArgumentTypeError(f"Invalid number of users ({value}), must not be negative")
+
+    return value
+
+
 def gt_zero(t):
     def checker(value):
         v = t(value)
@@ -483,7 +494,7 @@ def setup_parser_arguments(parser):
     parser.add_argument(
         "-u",
         "--users",
-        type=int,
+        type=non_negative_int,
         metavar="<int>",
         dest="num_users",
         help="Peak number of concurrent Locust users. Primarily used together with --headless or --autostart. Can be changed during a test by keyboard inputs w, W (spawn 1, 10 users) and s, S (stop 1, 10 users)",
@@ -535,6 +546,14 @@ def setup_parser_arguments(parser):
         env_var="LOCUST_WEB_HOST_DISPLAY_NAME",
     )
     web_ui_group.add_argument(
+        "--web-allowed-hosts",
+        type=lambda s: [h for h in s.split(",") if h.strip()],
+        default=[],
+        metavar="<hostname>[,<hostname>...]",
+        help="Host names, besides IP addresses, localhost and --web-host, that the web UI accepts in the Host header of requests that change state (protects against DNS rebinding). Use '*' to accept any host, e.g. behind a reverse proxy that checks it",
+        env_var="LOCUST_WEB_ALLOWED_HOSTS",
+    )
+    web_ui_group.add_argument(
         "--web-port",
         "-P",
         type=int,
@@ -579,14 +598,14 @@ def setup_parser_arguments(parser):
         help=configargparse.SUPPRESS,
         env_var="LOCUST_WEB_AUTH",
         action=raise_argument_type_error(
-            "The --web-auth parameters has been replaced with --web-login. See https://docs.locust.io/en/stable/extending-locust.html#authentication for details"
+            "The --web-auth parameters has been replaced with --web-login. See https://docs.locust.io/en/stable/extending-locust.html#adding-authentication-to-the-web-ui for details"
         ),
     )
     web_ui_group.add_argument(
         "--web-login",
         default=False,
         action="store_true",
-        help="Protects the web interface with a login page. See https://docs.locust.io/en/stable/extending-locust.html#authentication",
+        help="Protects the web interface with a login page. See https://docs.locust.io/en/stable/extending-locust.html#adding-authentication-to-the-web-ui",
         env_var="LOCUST_WEB_LOGIN",
     )
     web_ui_group.add_argument(

@@ -149,10 +149,9 @@ def get_readable_percentiles(percentile_list: list[float]) -> list[str]:
     :param percentile_list: The list of percentiles in range 0-1
     :return: The list of string representation for each percentile in 0%-100% view
     """
-    return [
-        f"{int(percentile * 100) if (percentile * 100).is_integer() else round(100 * percentile, 6)}%"
-        for percentile in percentile_list
-    ]
+    # round before checking for a whole number, since e.g. 0.55 * 100 is 55.00000000000001
+    rounded_percentiles = [round(100 * percentile, 6) for percentile in percentile_list]
+    return [f"{int(percentile) if percentile.is_integer() else percentile}%" for percentile in rounded_percentiles]
 
 
 def calculate_response_time_percentile(response_times: dict[int, int], num_requests: int, percent: float) -> int:
@@ -374,37 +373,29 @@ class StatsEntry:
             self._cache_response_times(t - 1)
 
         self.num_requests += 1
-        self._log_time_of_request(current_time)
-        self._log_response_time(response_time)
-
-        # increase total content-length
-        self.total_content_length += content_length
-
-    def _log_time_of_request(self, current_time: float) -> None:
-        t = int(current_time)
         self.num_reqs_per_sec[t] += 1
         self.last_request_timestamp = current_time
 
-    def _log_response_time(self, response_time: int) -> None:
         if response_time is None:
             self.num_none_requests += 1
-            return
-
-        self.total_response_time += response_time
-
-        if self.min_response_time is None:
-            self.min_response_time = response_time
         else:
-            self.min_response_time = min(self.min_response_time, response_time)
-        self.max_response_time = max(self.max_response_time, response_time)
+            self.total_response_time += response_time
 
-        # to avoid to much data that has to be transferred to the master node when
-        # running in distributed mode, we save the response time rounded in a dict
-        # so that 147 becomes 150, 3432 becomes 3400 and 58760 becomes 59000
-        rounded_response_time = bucket_response_time(response_time)
+            if self.min_response_time is None or response_time < self.min_response_time:
+                self.min_response_time = response_time
+            if response_time > self.max_response_time:
+                self.max_response_time = response_time
 
-        # increase request count for the rounded key in response time dict
-        self.response_times[rounded_response_time] += 1
+            # to avoid to much data that has to be transferred to the master node when
+            # running in distributed mode, we save the response time rounded in a dict
+            # so that 147 becomes 150, 3432 becomes 3400 and 58760 becomes 59000
+            rounded_response_time = bucket_response_time(response_time)
+
+            # increase request count for the rounded key in response time dict
+            self.response_times[rounded_response_time] += 1
+
+        # increase total content-length
+        self.total_content_length += content_length
 
     def log_error(self, error: Exception | str | None) -> None:
         self.num_failures += 1
@@ -593,16 +584,17 @@ class StatsEntry:
         percentile = calculate_response_time_percentile(
             self.response_times, self.num_requests - self.num_none_requests, percent
         )
+        return self._within_min_max_response_time(percentile)
 
+    def _within_min_max_response_time(self, percentile: int) -> int:
         # Since we only use two digits of precision when calculating percentiles while still
         # using the exact values for min and max response times, the following checks make sure
         # that we don't report a percentile > max or percentile < min, e.g. a 95th percentile of
         # 1500 when the slowest request took 1460
         if percentile > self.max_response_time:
-            percentile = self.max_response_time
-        elif self.min_response_time is not None and percentile < self.min_response_time:
-            percentile = self.min_response_time
-
+            return self.max_response_time
+        if self.min_response_time is not None and percentile < self.min_response_time:
+            return self.min_response_time
         return percentile
 
     def get_current_response_time_percentile(self, percent: float) -> int | None:
@@ -641,11 +633,17 @@ class StatsEntry:
             # times dict of the last 10 seconds (approximately) by diffing it with the current
             # total response times. Then we'll use that to calculate a response time percentile
             # for that timeframe
-            return calculate_response_time_percentile(
+            num_requests_in_window = (self.num_requests - self.num_none_requests) - (
+                cached.num_requests - cached.num_none_requests
+            )
+            percentile = calculate_response_time_percentile(
                 diff_response_time_dicts(self.response_times, cached.response_times),
-                (self.num_requests - self.num_none_requests) - (cached.num_requests - cached.num_none_requests),
+                num_requests_in_window,
                 percent,
             )
+            # The window's own min and max aren't tracked, but its percentiles can't lie outside
+            # the overall ones. A window without requests keeps its 0.
+            return self._within_min_max_response_time(percentile) if num_requests_in_window > 0 else percentile
         # if time was not in response times cache window
         return None
 
@@ -860,13 +858,20 @@ def print_stats(stats: RequestStats, current=True) -> None:
     console_logger.info("")
 
 
+def _serialize_stats_for_json(stats: RequestStats) -> list[StatsEntryDict]:
+    # RequestStats.serialize_stats() is what workers use to hand their stats over to the master, so it resets
+    # every entry. The JSON output must leave the stats alone, because the summary table and the CSV files
+    # are written after it.
+    return [e.serialize() for e in stats.entries.values() if not (e.num_requests == 0 and e.num_failures == 0)]
+
+
 def print_stats_json(stats: RequestStats) -> None:
-    print(json.dumps(stats.serialize_stats(), indent=4))
+    print(json.dumps(_serialize_stats_for_json(stats), indent=4))
 
 
 def save_stats_json(stats: RequestStats, filename: str) -> None:
     with open(f"{filename}.json", "w") as file:
-        json.dump(stats.serialize_stats(), file, indent=4)
+        json.dump(_serialize_stats_for_json(stats), file, indent=4)
 
 
 def get_stats_summary(stats: RequestStats, current=True) -> list[str]:
@@ -1153,7 +1158,7 @@ class StatsCSVFileWriter(StatsCSV):
 
         # Write header row for all files and save position for non-append files
         self.requests_csv_writer.writerow(self.requests_csv_columns)
-        requests_csv_data_start = self.requests_csv_filehandle.tell()
+        self.requests_csv_data_start = self.requests_csv_filehandle.tell()
 
         self.stats_history_csv_writer.writerow(self.stats_history_csv_columns)
 
@@ -1169,19 +1174,7 @@ class StatsCSVFileWriter(StatsCSV):
             while True:
                 now = time.time()
 
-                self.requests_csv_filehandle.seek(requests_csv_data_start)
-                self._requests_data_rows(self.requests_csv_writer)
-                self.requests_csv_filehandle.truncate()
-
-                self._stats_history_data_rows(self.stats_history_csv_writer, now)
-
-                self.failures_csv_filehandle.seek(self.failures_csv_data_start)
-                self._failures_data_rows(self.failures_csv_writer)
-                self.failures_csv_filehandle.truncate()
-
-                self.exceptions_csv_filehandle.seek(self.exceptions_csv_data_start)
-                self._exceptions_data_rows(self.exceptions_csv_writer)
-                self.exceptions_csv_filehandle.truncate()
+                self._write_data_rows(now)
 
                 if now - last_flush_time > CSV_STATS_FLUSH_INTERVAL_SEC:
                     self.requests_flush()
@@ -1193,6 +1186,22 @@ class StatsCSVFileWriter(StatsCSV):
                 gevent.sleep(CSV_STATS_INTERVAL_SEC)
         except KeyboardInterrupt as e:
             logger.debug(e, exc_info=True)
+
+    def _write_data_rows(self, now: float, history: bool = True) -> None:
+        self.requests_csv_filehandle.seek(self.requests_csv_data_start)
+        self._requests_data_rows(self.requests_csv_writer)
+        self.requests_csv_filehandle.truncate()
+
+        if history:
+            self._stats_history_data_rows(self.stats_history_csv_writer, now)
+
+        self.failures_csv_filehandle.seek(self.failures_csv_data_start)
+        self._failures_data_rows(self.failures_csv_writer)
+        self.failures_csv_filehandle.truncate()
+
+        self.exceptions_csv_filehandle.seek(self.exceptions_csv_data_start)
+        self._exceptions_data_rows(self.exceptions_csv_writer)
+        self.exceptions_csv_filehandle.truncate()
 
     def _stats_history_data_rows(self, csv_writer: CSVWriter, now: float) -> None:
         """
@@ -1246,6 +1255,9 @@ class StatsCSVFileWriter(StatsCSV):
         self.exceptions_csv_filehandle.flush()
 
     def close_files(self) -> None:
+        # Requests made since the last interval would otherwise be missing from the totals
+        if hasattr(self, "requests_csv_data_start"):
+            self._write_data_rows(time.time(), history=False)
         self.requests_csv_filehandle.close()
         self.stats_history_csv_filehandle.close()
         self.failures_csv_filehandle.close()
