@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -63,6 +64,26 @@ class ProcessIntegrationTest(TestCase):
 
 
 class StandaloneIntegrationTests(ProcessIntegrationTest):
+    @unittest.skipIf(IS_WINDOWS, reason="Signals are hard on Windows")
+    def test_second_ctrl_c_interrupts_task_that_never_yields(self):
+        content = """
+from locust import User, task
+
+class AnyUser(User):
+    @task
+    def my_task(self):
+        print("spinning", flush=True)
+        while True:
+            pass
+"""
+        with mock_locustfile(content=content) as mocked:
+            with TestProcess(f"locust -f {mocked.file_path} --headless", expect_return_code=None) as tp:
+                tp.expect("spinning", stream="stdout")
+                tp.terminate()
+                time.sleep(0.5)
+                self.assertIsNone(tp.proc.poll())
+                tp.terminate()
+
     def test_help_arg(self):
         output = subprocess.check_output(
             ["locust", "--help"],
@@ -1707,6 +1728,42 @@ class AnyUser(HttpUser):
                 tp.expect(", 'Connection refused') ")
 
                 tp.not_expect_any("Traceback")
+
+    @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
+    def test_ctrl_c_while_handling_worker_message(self):
+        content = """
+import os
+import signal
+from locust import User, constant, events, runners, task
+
+@events.init.add_listener
+def on_init(environment, **_kwargs):
+    if isinstance(environment.runner, runners.MasterRunner):
+        environment.events.worker_report.add_listener(interrupt)
+
+interrupted = False
+
+def interrupt(data, **_kwargs):
+    # Runs in the greenlet that receives messages from workers
+    global interrupted
+    if data["user_count"] and not interrupted:
+        interrupted = True
+        os.kill(os.getpid(), signal.SIGINT)
+
+class AnyUser(User):
+    wait_time = constant(1)
+
+    @task
+    def my_task(self):
+        pass
+"""
+        with mock_locustfile(content=content) as mocked:
+            with TestProcess(
+                f"locust -f {mocked.file_path} --processes 2 --headless", sigint_on_exit=False, join_timeout=5
+            ) as tp:
+                tp.expect("Shutting down (exit code 0)")
+                tp.expect("The last worker quit, stopping test")
+            tp.not_expect_any("Traceback")
 
     @unittest.skipIf(IS_WINDOWS, reason="--processes doesn't work on windows")
     def test_workers_shut_down_if_master_is_gone(self):
