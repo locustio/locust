@@ -141,15 +141,52 @@ def tag(*tags: str) -> Callable[[TaskT], TaskT]:
     return decorator_func
 
 
+def replace_overridden_tasks(inherited_tasks, class_dict):
+    """
+    Replace inherited tasks that the subclass redefines.
+
+    Defining a method with the same name as an inherited task replaces that
+    task, like it does for MarkovTaskSet, instead of running both the base
+    class and the subclass version. The replacement keeps the position of
+    the inherited task. If it is decorated with @task, its weight is used,
+    otherwise it keeps the number of times the inherited task was listed.
+    Redefining the name as something that is not callable removes the task.
+
+    Returns the resulting task list and the names that were replaced, so
+    that callers do not add the replacement a second time.
+    """
+    new_tasks = []
+    replaced = set()
+    for inherited_task in inherited_tasks:
+        name = getattr(inherited_task, "__name__", None)
+        if name is None or name == "tasks" or name not in class_dict:
+            new_tasks.append(inherited_task)
+            continue
+        if name in replaced:
+            continue
+        replaced.add(name)
+        replacement = class_dict[name]
+        if not callable(replacement):
+            continue
+        if "locust_task_weight" in dir(replacement):
+            count = replacement.locust_task_weight
+        else:
+            count = sum(1 for task in inherited_tasks if getattr(task, "__name__", None) == name)
+        new_tasks.extend([replacement] * count)
+    return new_tasks, replaced
+
+
 def get_tasks_from_base_classes(bases, class_dict):
     """
     Function used by both TaskSetMeta and UserMeta for collecting all declared tasks
     on the TaskSet/User class and all its base classes
     """
-    new_tasks = []
+    inherited_tasks = []
     for base in bases:
         if hasattr(base, "tasks") and base.tasks:
-            new_tasks += base.tasks
+            inherited_tasks += base.tasks
+
+    new_tasks, replaced = replace_overridden_tasks(inherited_tasks, class_dict)
 
     if "tasks" in class_dict and class_dict["tasks"] is not None:
         tasks = class_dict["tasks"]
@@ -164,8 +201,8 @@ def get_tasks_from_base_classes(bases, class_dict):
             else:
                 new_tasks.append(task)
 
-    for item in class_dict.values():
-        if "locust_task_weight" in dir(item):
+    for name, item in class_dict.items():
+        if name not in replaced and "locust_task_weight" in dir(item):
             for _ in range(item.locust_task_weight):
                 new_tasks.append(item)
 

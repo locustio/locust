@@ -304,6 +304,55 @@ class TestTaskSet(LocustTestCase):
         self.assertEqual(2, len(l.tasks))
         self.assertEqual([t1, MySubTaskSet.t2], l.tasks)
 
+    def test_subclass_overrides_task(self):
+        """A task defined again in a subclass replaces the inherited one, and only in the subclass"""
+        log = []
+
+        class MyBaseUser(User):
+            @task(2)
+            def t1(self):
+                log.append("base t1")
+
+            @task
+            def t2(self):
+                log.append("t2")
+
+        class MySubUser(MyBaseUser):
+            @task
+            def t1(self):
+                log.append("sub t1")
+
+        self.assertEqual([MySubUser.t1, MyBaseUser.t2], MySubUser.tasks)
+        self.assertEqual([MyBaseUser.t1, MyBaseUser.t1, MyBaseUser.t2], MyBaseUser.tasks)
+
+        for t in MySubUser.tasks:
+            t(MySubUser(self.environment))
+        self.assertEqual(["sub t1", "t2"], log)
+
+    def test_subclass_overrides_task_without_decorator(self):
+        """Redefining a task without @task still replaces it, keeping the inherited weight"""
+        log = []
+
+        class MyBaseTaskSet(TaskSet):
+            @task(2)
+            def t1(self):
+                log.append("base t1")
+
+            @task
+            def t2(self):
+                log.append("t2")
+
+        class MySubTaskSet(MyBaseTaskSet):
+            def t1(self):
+                log.append("sub t1")
+
+        self.assertEqual([MySubTaskSet.t1, MySubTaskSet.t1, MyBaseTaskSet.t2], MySubTaskSet.tasks)
+
+        taskset = MySubTaskSet(self.locust)
+        for t in taskset.tasks:
+            taskset.execute_task(t)
+        self.assertEqual(["sub t1", "sub t1", "t2"], log)
+
     def test_task_decorator_with_or_without_argument(self):
         class MyTaskSet(TaskSet):
             @task

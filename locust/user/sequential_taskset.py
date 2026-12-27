@@ -2,7 +2,7 @@ from locust.exception import LocustError
 
 from itertools import cycle
 
-from .task import TaskSet, TaskSetMeta
+from .task import TaskSet, TaskSetMeta, replace_overridden_tasks
 
 
 class SequentialTaskSetMeta(TaskSetMeta):
@@ -15,11 +15,13 @@ class SequentialTaskSetMeta(TaskSetMeta):
     """
 
     def __new__(mcs, classname, bases, class_dict):
-        new_tasks = []
+        inherited_tasks = []
         for base in bases:
             # first get tasks from base classes
             if hasattr(base, "tasks") and base.tasks:
-                new_tasks += base.tasks
+                inherited_tasks += base.tasks
+        # a task redefined in the subclass replaces the inherited one, at its position in the sequence
+        new_tasks, replaced = replace_overridden_tasks(inherited_tasks, class_dict)
         for key, value in class_dict.items():
             if key == "tasks":
                 # we want to insert tasks from the tasks attribute at the point of it's declaration
@@ -33,7 +35,7 @@ class SequentialTaskSetMeta(TaskSetMeta):
                 else:
                     raise ValueError("The 'tasks' attribute can only be set to list or dict")
 
-            if "locust_task_weight" in dir(value):
+            if key not in replaced and "locust_task_weight" in dir(value):
                 # method decorated with @task
                 for _ in range(value.locust_task_weight):
                     new_tasks.append(value)
