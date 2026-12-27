@@ -19,7 +19,7 @@ import textwrap
 import tomllib
 from collections import OrderedDict
 from typing import Any, NamedTuple
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 
 import configargparse
@@ -190,22 +190,44 @@ def download_locustfile_from_url(url: str) -> str:
     Attempt to download and save locustfile from url.
     Returns path to downloaded file.
     """
+    require_https = os.getenv("LOCUST_DISALLOW_INSECURE_LOCUSTFILE_DOWNLOAD", "").strip().lower() not in (
+        "",
+        "0",
+        "false",
+        "no",
+    )
+    current_url = url
     try:
-        response = requests.get(url)
+        if require_https:
+            for _ in range(10):
+                if urlparse(current_url).scheme.lower() != "https":
+                    sys.stderr.write(f"Refusing to download locustfile from insecure URL: {current_url}\n")
+                    sys.exit(1)
+                response = requests.get(current_url, allow_redirects=False)
+                if (response.is_redirect or response.is_permanent_redirect) and "location" in response.headers:
+                    current_url = urljoin(current_url, response.headers["location"])
+                    continue
+                break
+            else:
+                sys.stderr.write(f"Failed to get locustfile from: {url}. Too many redirects.\n")
+                sys.exit(1)
+        else:
+            response = requests.get(url)
     except requests.exceptions.RequestException as e:
-        sys.stderr.write(f"Failed to get locustfile from: {url}. Exception: {e}")
+        sys.stderr.write(f"Failed to get locustfile from: {current_url}. Exception: {e}")
         sys.exit(1)
-    else:
-        try:
-            # Check if response is valid python code
-            ast.parse(response.content)
-        except SyntaxError:
-            sys.stderr.write(
-                f"Failed to get locustfile from: {url}. Response was not valid python code: '{response.text[:100]}'"
-            )
-            sys.exit(1)
 
-    with open(os.path.join(tempfile.gettempdir(), urlparse(url).path.split("/")[-1]), "wb") as locustfile:
+    try:
+        # Check if response is valid python code
+        ast.parse(response.content)
+    except SyntaxError:
+        sys.stderr.write(
+            f"Failed to get locustfile from: {current_url}. Response was not valid python code: '{response.text[:100]}'"
+        )
+        sys.exit(1)
+
+    filename = urlparse(current_url).path.split("/")[-1] or "locustfile.py"
+    with open(os.path.join(tempfile.gettempdir(), filename), "wb") as locustfile:
         locustfile.write(response.content)
 
     atexit.register(exit_handler, locustfile.name)

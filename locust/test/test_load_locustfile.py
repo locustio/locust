@@ -5,8 +5,10 @@ from locust.user import HttpUser, TaskSet, User
 from locust.user.users import PytestUser
 from locust.util.load_locustfile import is_user_class
 
+import io
 import os
 import textwrap
+from unittest.mock import MagicMock, patch
 
 import gevent.pywsgi
 
@@ -270,6 +272,60 @@ class TestLoadLocustfile(LocustTestCase):
         self.assertEqual(len(locustfiles), 1)
         with open(locustfiles[0], "rb") as f:
             self.assertEqual(content, f.read())
+
+    def test_locustfile_http_rejected_when_disallow_env_set(self):
+        stderr = io.StringIO()
+        with (
+            patch.dict(os.environ, {"LOCUST_DISALLOW_INSECURE_LOCUSTFILE_DOWNLOAD": "1"}),
+            patch("locust.argument_parser.requests.get") as mock_get,
+            patch("sys.stderr", stderr),
+        ):
+            with self.assertRaises(SystemExit) as ctx:
+                get_locustfiles_from_args(args=["-f", "http://example.com/locustfile.py"])
+        self.assertEqual(ctx.exception.code, 1)
+        mock_get.assert_not_called()
+        self.assertIn("insecure URL", stderr.getvalue())
+
+    def test_locustfile_https_to_http_redirect_rejected_when_disallow_env_set(self):
+        redirect_resp = MagicMock(
+            is_redirect=True,
+            is_permanent_redirect=False,
+            headers={"location": "http://example.com/evil.py"},
+        )
+        stderr = io.StringIO()
+        with (
+            patch.dict(os.environ, {"LOCUST_DISALLOW_INSECURE_LOCUSTFILE_DOWNLOAD": "1"}),
+            patch("locust.argument_parser.requests.get", return_value=redirect_resp) as mock_get,
+            patch("sys.stderr", stderr),
+        ):
+            with self.assertRaises(SystemExit) as ctx:
+                get_locustfiles_from_args(args=["-f", "https://example.com/locustfile.py"])
+        self.assertEqual(ctx.exception.code, 1)
+        mock_get.assert_called_once_with("https://example.com/locustfile.py", allow_redirects=False)
+        self.assertIn("insecure URL", stderr.getvalue())
+
+    def test_locustfile_https_relative_redirect_succeeds_when_disallow_env_set(self):
+        redirect_resp = MagicMock(
+            is_redirect=True,
+            is_permanent_redirect=False,
+            headers={"location": "/v2/redirected_locustfile.py"},
+        )
+        ok_resp = MagicMock(
+            is_redirect=False,
+            is_permanent_redirect=False,
+            headers={},
+            content=b"from locust import User\n",
+            text="from locust import User\n",
+        )
+        with (
+            patch.dict(os.environ, {"LOCUST_DISALLOW_INSECURE_LOCUSTFILE_DOWNLOAD": "1"}),
+            patch("locust.argument_parser.requests.get", side_effect=[redirect_resp, ok_resp]) as mock_get,
+        ):
+            locustfiles = get_locustfiles_from_args(args=["-f", "https://example.com/locustfile.py"])
+        self.assertEqual(len(locustfiles), 1)
+        self.assertEqual(mock_get.call_count, 2)
+        with open(locustfiles[0], "rb") as f:
+            self.assertEqual(b"from locust import User\n", f.read())
 
     def test_profile_flag(self):
         options = get_parser().parse_args()
