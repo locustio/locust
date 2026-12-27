@@ -2,6 +2,7 @@ from locust import TaskSet, User, between, constant, constant_pacing, constant_t
 from locust.env import Environment
 
 import importlib
+import math
 import random
 import time
 
@@ -114,6 +115,8 @@ class TestWaitTime(LocustTestCase):
     def test_constant_throughput_invalid_rate(self):
         self.assertRaises(ValueError, constant_throughput, 0)
         self.assertRaises(ValueError, constant_throughput, -1)
+        self.assertRaises(ValueError, constant_throughput, math.nan)
+        self.assertRaises(ValueError, constant_throughput, math.inf)
 
     def test_poisson_mean(self):
         # The mean wait time of an exponential distribution with rate=10 is 1/10
@@ -134,3 +137,5 @@ class TestWaitTime(LocustTestCase):
     def test_poisson_invalid_rate(self):
         self.assertRaises(ValueError, poisson, 0)
         self.assertRaises(ValueError, poisson, -1)
+        self.assertRaises(ValueError, poisson, math.nan)
+        self.assertRaises(ValueError, poisson, math.inf)

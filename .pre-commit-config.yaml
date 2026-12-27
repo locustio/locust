@@ -3,20 +3,20 @@ repos:
     hooks:
       - id: ruff-check
         name: ruff check
-        entry: uv run ruff check
+        entry: uv run --frozen ruff check
         language: system
         types_or: [python, pyi]
         args: [--fix, --show-fixes]
 
       - id: ruff-format
         name: ruff format
-        entry: uv run ruff format
+        entry: uv run --frozen ruff format
         language: system
         types_or: [python, pyi]
 
       - id: typos
         name: typos
-        entry: uv run typos
+        entry: uv run --frozen typos
         language: system
         args: [--force-exclude]
         types_or: [python, pyi]

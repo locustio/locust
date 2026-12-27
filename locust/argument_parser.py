@@ -546,6 +546,14 @@ def setup_parser_arguments(parser):
         env_var="LOCUST_WEB_HOST_DISPLAY_NAME",
     )
     web_ui_group.add_argument(
+        "--web-allowed-hosts",
+        type=lambda s: [h for h in s.split(",") if h.strip()],
+        default=[],
+        metavar="<hostname>[,<hostname>...]",
+        help="Host names, besides IP addresses, localhost and --web-host, that the web UI accepts in the Host header of requests that change state (protects against DNS rebinding). Use '*' to accept any host, e.g. behind a reverse proxy that checks it",
+        env_var="LOCUST_WEB_ALLOWED_HOSTS",
+    )
+    web_ui_group.add_argument(
         "--web-port",
         "-P",
         type=int,
