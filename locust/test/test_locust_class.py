@@ -278,7 +278,7 @@ class TestTaskSet(LocustTestCase):
 
             @task
             def t1(self):
-                sleep(0.05)
+                self.user.stop()
                 raise Exception("failed task")
 
         class MyTasks(TaskSet):
@@ -301,8 +301,6 @@ class TestTaskSet(LocustTestCase):
         group = Group()
         user = MyUser(self.environment)
         user.start(group)
-        sleep(0.01)
-        user.stop()
         self.assertTrue(group.join(timeout=1))
 
         self.assertEqual(["nested", "parent", "user"], user.on_stop_calls)
