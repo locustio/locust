@@ -8,10 +8,12 @@ import argparse
 import ast
 import atexit
 import difflib
+import functools
 import json
 import math
 import os
 import platform
+import shutil
 import socket
 import sys
 import tempfile
@@ -36,14 +38,24 @@ version = locust.__version__
 DEFAULT_CONFIG_FILES = ("~/.locust.conf", "locust.conf", "pyproject.toml")
 
 
-# Clean up downloaded locustfile on exit
-def exit_handler(filename) -> None:
-    try:
-        os.remove(filename)
-    except FileNotFoundError:
-        pass  # when multiple workers are running on the same machine, another one may already have deleted it
-    except PermissionError:
-        pass  # this happens occasionally on windows on GH, maybe for the same reason?
+# Clean up downloaded locustfiles on exit
+def exit_handler(directory: str, pid: int) -> None:
+    if os.getpid() == pid:  # not in the child processes started by --processes, the parent is still using it
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+@functools.cache
+def get_download_dir() -> str:
+    """
+    Returns the directory where this process stores the locustfiles it downloads.
+
+    It must not be the temp directory itself. The locustfile's directory is searched first for imports, and
+    its __pycache__ is used, so files that other users put there would be executed.
+    See https://docs.python.org/3/library/tempfile.html#tempfile.mkdtemp
+    """
+    directory = tempfile.mkdtemp(prefix="locust_")  # only accessible by the current user
+    atexit.register(exit_handler, directory, os.getpid())
+    return directory
 
 
 class LocustArgumentParser(configargparse.ArgumentParser):
@@ -205,10 +217,9 @@ def download_locustfile_from_url(url: str) -> str:
             )
             sys.exit(1)
 
-    with open(os.path.join(tempfile.gettempdir(), urlparse(url).path.split("/")[-1]), "wb") as locustfile:
+    with open(os.path.join(get_download_dir(), urlparse(url).path.split("/")[-1]), "wb") as locustfile:
         locustfile.write(response.content)
 
-    atexit.register(exit_handler, locustfile.name)
     return locustfile.name
 
 
@@ -371,7 +382,7 @@ def parse_locustfiles_from_master(locustfile_sources) -> list[str]:
             filename = source["filename"]
             file_contents = source["contents"]
 
-            with open(os.path.join(tempfile.gettempdir(), filename), "w", encoding="utf-8") as locustfile:
+            with open(os.path.join(get_download_dir(), filename), "w", encoding="utf-8") as locustfile:
                 locustfile.write(file_contents)
 
             locustfiles.append(locustfile.name)
