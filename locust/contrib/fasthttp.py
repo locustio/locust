@@ -848,20 +848,6 @@ class ResponseContextManager(FastResponse):
             exc = CatchResponseError(exc)
         self._manual_result = exc
 
-    @property
-    def ok(self):
-        """Whether the response should be considered ok.
-
-        Takes explicit failure()/success() calls into account, matching
-        :meth:`raise_for_status`, so that ``ok`` and the manual result
-        reported in the statistics agree.
-        """
-        if isinstance(self._manual_result, Exception):
-            return False
-        if self._manual_result is True:
-            return True
-        return super().ok
-
     def raise_for_status(self):
         """Raise any connection errors that occurred during the request"""
         if not self._manual_result:
