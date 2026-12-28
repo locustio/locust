@@ -38,9 +38,9 @@ Locust supports the following OpenTelemetry exporters, for traces, metrics, and 
 - OTLP (gRPC and HTTP) - this is the default exporter using gRPC protocol
 - Console (useful for debugging)
 
-For traces, ``BatchSpanProcessor`` is used and can be configured with these `variables <https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/#batch-span-processor>`_.
+For traces, ``BatchSpanProcessor`` is used and can be configured with these `variables <https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/#batch-span-processor>`__.
 
-For metrics, ``PeriodicExportingMetricReader`` is used and is configurable with the corresponding `variables <https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/#periodic-exporting-metricreader>`_.
+For metrics, ``PeriodicExportingMetricReader`` is used and is configurable with the corresponding `variables <https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/#periodic-exporting-metricreader>`__.
 
 For logs, ``BatchLogRecordProcessor`` is used for OTLP and ``SimpleLogRecordProcessor`` for console export.
 Set ``OTEL_LOGS_EXPORTER`` to configure log export (default is ``otlp``).
@@ -51,7 +51,7 @@ Auto Instrumentation
 
 .. note::
 
-   Currently, only the ``requests`` library is auto-instrumented. This mean that only ``HttpUser`` will have it's HTTP requests made during your load tests automatically generate spans,
+   Currently, only the ``requests`` library is auto-instrumented. This means that only ``HttpUser`` will have its HTTP requests made during your load tests automatically generate spans,
    and metrics with no additional configuration needed.
 
    We plan to add auto-instrumentation for more libraries in future releases.

@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from http.cookiejar import CookieJar
 from ssl import SSLError
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlencode, urlparse, urlunparse
+from urllib.parse import urlencode, urlparse, urlunparse
 
 import gevent
 from charset_normalizer import detect
@@ -27,10 +27,11 @@ from geventhttpclient._parser import HTTPParseError
 from geventhttpclient.client import HTTPClientPool
 from geventhttpclient.header import Headers
 from geventhttpclient.response import HTTPConnectionClosed, HTTPSocketPoolResponse
-from geventhttpclient.useragent import CompatRequest, CompatResponse, ConnectionError, UserAgent
+from geventhttpclient.useragent import CompatRequest, CompatResponse, UserAgent
+from geventhttpclient.useragent import RequestError as ConnectionError  # rename for backwards compatibility
 
-# borrow requests's content-type header parsing
-from requests.utils import get_encoding_from_headers
+# borrow requests's content-type header and URL credentials parsing
+from requests.utils import get_auth_from_url, get_encoding_from_headers
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -147,7 +148,9 @@ class FastHttpSession:
         # Check for basic authentication
         if self.base_url:
             parsed_url = urlparse(self.base_url)
-            if parsed_url.username and parsed_url.password:
+            username, password = get_auth_from_url(self.base_url)
+            # either one can be blank, e.g. an API key as username and no password
+            if username or password:
                 # remove username and password from the base_url (keeping e.g. the brackets of an IPv6 host)
                 netloc = parsed_url.netloc.rpartition("@")[2]
                 self.base_url = str(
@@ -163,8 +166,7 @@ class FastHttpSession:
                     )
                 )
                 # store authentication header (we construct this by using _basic_auth_str() function from requests.auth)
-                # (credentials in a URL are percent-encoded)
-                self.auth_header = _construct_basic_auth_str(unquote(parsed_url.username), unquote(parsed_url.password))
+                self.auth_header = _construct_basic_auth_str(username, password)
 
     def _build_url(self, path: str) -> str:
         """prepend url with hostname unless it's already an absolute URL"""
@@ -595,7 +597,7 @@ class FastResponse(CompatResponse):
         return str(self.content, str(self.encoding), errors="replace")
 
     @property
-    def url(self) -> str | None:
+    def url(self) -> str | None:  # type: ignore
         """
         Get "response" URL, which is the same as the request URL. This is a small deviation from HttpSession, which gets the final (possibly redirected) URL.
         """
@@ -604,11 +606,11 @@ class FastResponse(CompatResponse):
 
         return None
 
-    def json(self) -> dict:
+    def json(self, **kwargs) -> dict:
         """
         Parses the response as json and returns a dict
         """
-        return json.loads(self.text)  # type: ignore
+        return json.loads(self.text, **kwargs)  # type: ignore
 
     def raise_for_status(self):
         """Raise any connection errors that occurred during the request"""
@@ -673,8 +675,8 @@ class FastResponse(CompatResponse):
 
     @property
     def ok(self):
-        """Returns True if :attr:`status_code` is between 100 and 399 and no error occurred, False if not."""
-        return 100 <= self.status_code < 400 and getattr(self, "error", None) is None
+        """Returns True if :attr:`status_code` is between 100 and 399, False if not."""
+        return 100 <= self.status_code < 400
 
     def _content(self):  # type: ignore
         if self.headers is None:
@@ -727,6 +729,9 @@ class LocustUserAgent(UserAgent):
     request_type = FastRequest
     valid_response_codes = frozenset([200, 201, 202, 203, 204, 205, 206, 207, 208, 226, 301, 302, 303, 304, 307, 308])
     redirect_response_codes = frozenset([301, 302, 303, 307, 308])
+    # Leave out a header that is set to None, like HttpSession (requests) does, also when it overrides
+    # one of the default headers. geventhttpclient would raise a TypeError instead.
+    drop_none_headers = True
 
     def __init__(self, client_pool: HTTPClientPool | None = None, **kwargs):
         super().__init__(**kwargs)
