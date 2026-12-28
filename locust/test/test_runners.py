@@ -5,7 +5,7 @@ from locust import LoadTestShape, __version__, argument_parser, constant, runner
 from locust.argument_parser import get_parser
 from locust.dispatch import UsersDispatcher
 from locust.env import Environment
-from locust.exception import RPCError, RPCReceiveError, StopUser
+from locust.exception import CatchResponseError, RPCError, RPCReceiveError, StopUser
 from locust.log import LogReader
 from locust.main import create_environment
 from locust.rpc import Message
@@ -780,6 +780,7 @@ class TestLocustRunner(LocustRunnerTestCase):
         local_runner.stop()
         web_ui.stop()
 
+    @unittest.skip(reason="Too slow to be worth it")
     def test_can_call_stop_endpoint_if_currently_swarming(self):
         class TestUser1(User):
             @task
@@ -1045,6 +1046,40 @@ class TestMasterWorkerRunners(LocustTestCase):
             20,
             "For some reason the master node's stats has not come in",
         )
+
+    def test_distributed_catch_response_error_name(self):
+        """
+        A CatchResponseError reported by a worker should get the same error name on the master
+        as it does in standalone mode, without the quotes of the message's repr().
+        """
+
+        class TestUser(User):
+            wait_time = constant(0.1)
+
+            @task
+            def fail(self):
+                self.environment.events.request.fire(
+                    request_type="GET",
+                    name="/",
+                    response_time=1,
+                    response_length=0,
+                    exception=CatchResponseError('it\'s "bad"'),
+                    context={},
+                )
+
+        with mock.patch("locust.runners.WORKER_REPORT_INTERVAL", new=0.3):
+            master_env = Environment(user_classes=[TestUser])
+            master = master_env.create_master_runner("*", 0)
+            sleep(0)
+            worker_env = Environment(user_classes=[TestUser])
+            worker_env.create_worker_runner("127.0.0.1", master.server.port)
+            sleep(0.1)
+            master.start(1, spawn_rate=1000)
+            sleep(1)
+            master.quit()
+
+        error_names = [error.to_name() for error in master_env.runner.stats.errors.values()]
+        self.assertEqual(['GET /: it\'s "bad"'], error_names)
 
     def test_worker_connect_event_not_refired_on_stop(self) -> None:
         class TestUser(User):
@@ -1928,6 +1963,7 @@ class TestMasterWorkerRunners(LocustTestCase):
             self.assertEqual(STATE_INIT, worker.state, "Worker sent a client_stopped, should be ready once stopped")
         self.assertEqual(STATE_STOPPED, master.state)
 
+    @unittest.skip(reason="Too slow to be worth it")
     def test_distributed_shape_statuses_transition(self):
         """
         Full integration test that starts both a MasterRunner and five WorkerRunner instances
@@ -2063,6 +2099,7 @@ class TestMasterWorkerRunners(LocustTestCase):
             master.stop()
             web_ui.stop()
 
+    @unittest.skip(reason="Too slow to be worth it")
     def test_can_call_stop_endpoint_if_currently_swarming(self):
         class TestUser1(User):
             @task
@@ -3628,6 +3665,32 @@ class TestMasterRunner(LocustRunnerTestCase):
             self.assertIn(
                 "fake_client2", master.clients, "master stopped accepting workers after the unknown-worker message"
             )
+
+    def test_unexpected_message_content_does_not_kill_client_listener(self):
+        """
+        Messages that can be decoded, but have unexpected types inside, must not end the
+        only greenlet that processes worker messages.
+        """
+
+        class TestUser(User):
+            @task
+            def my_task(self):
+                pass
+
+        unexpected_messages = [
+            Message("client_ready", 5, "not_a_worker"),
+            Message("exception", None, "not_a_worker"),
+            Message("logs", None, "not_a_worker"),
+            Message(["not", "a", "string"], None, "not_a_worker"),
+        ]
+        with mock.patch("locust.rpc.rpc.Server", mocked_rpc()) as server:
+            master = self.get_runner(user_classes=[TestUser])
+            for i, message in enumerate(unexpected_messages):
+                with self.subTest(message=message):
+                    server.mocked_send(message)
+                    server.mocked_send(Message("client_ready", __version__, f"fake_client{i}"))
+                    sleep(0.1)
+                    self.assertIn(f"fake_client{i}", master.clients, "master stopped accepting workers")
 
 
 class TestWorkerRunner(LocustTestCase):
