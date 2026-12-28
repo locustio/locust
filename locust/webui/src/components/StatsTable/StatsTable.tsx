@@ -9,6 +9,7 @@ const percentilesToStatisticsRows = swarmTemplateArgs.percentilesToStatistics
   ? swarmTemplateArgs.percentilesToStatistics.map(percentile => ({
       title: `${percentile * 100}%ile (ms)`,
       key: `responseTimePercentile${percentile}` as keyof ISwarmStat,
+      round: 2,
     }))
   : [];
 

@@ -17,7 +17,7 @@ export default function ResponseTimeTable({ responseTimes }: IResponseTimeTable)
     () =>
       Object.keys(responseTimes[0])
         .filter(value => Boolean(Number(value)))
-        .map(percentile => ({ key: percentile, title: `${Number(percentile) * 100}%ile (ms)` })),
+        .map(percentile => ({ key: percentile, title: `${Number(percentile) * 100}%ile (ms)`, round: 2 })),
     [responseTimes],
   );
 

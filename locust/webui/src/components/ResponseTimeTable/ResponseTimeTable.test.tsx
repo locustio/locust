@@ -9,7 +9,10 @@ const mockResponseTimes = [
     name: '/test',
     method: 'GET',
     ...percentilesForTable.reduce(
-      (percentilesData, percentile, index) => ({ ...percentilesData, [percentile]: index }),
+      (percentilesData, percentile, index) => ({
+        ...percentilesData,
+        [percentile]: index === 0 ? 1.23456 : index,
+      }),
       {},
     ),
   },
@@ -29,7 +32,7 @@ describe('ResponseTimeTable', () => {
 
     percentilesForTable.forEach((percentile, index) => {
       expect(getByText(`${Number(percentile) * 100}%ile (ms)`)).toBeTruthy();
-      expect(getByText(index)).toBeTruthy();
+      expect(getByText(index === 0 ? '1.23' : index)).toBeTruthy();
     });
   });
 });
