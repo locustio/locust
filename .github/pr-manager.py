@@ -24,7 +24,7 @@ for pr in prs:
     rules = [
         (
             ["claude", "codex", "chatgpt", "copilot", "bard", "cursor", "gemini", "devin"],
-            "AI generated PRs are not allowed, because AI generated code is too hard to review and it is too easy to create weird bugs or add niche contributions that complicate the code base. See https://docs.locust.io/en/latest/developing-locust.html#pr-rules.",
+            "First time contributors can't submit AI generated PRs, because it is too hard to review and it is too easy to create weird bugs or add niche contributions that complicate the code base. See https://docs.locust.io/en/latest/developing-locust.html#pr-rules.",
         ),
         (
             [r"(?s)^.{2000,}$"],
