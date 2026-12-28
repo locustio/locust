@@ -38,7 +38,7 @@ If you're in a hurry or don't have access to a development environment, you can 
 PR Rules
 ========
 
-Because of a large influx of low-quality and AI-generated pull requests, we have established the following rules to preserve the time (and sanity) of the maintainers:
+Because of a large influx of low-quality and AI-generated pull requests, we have set the following rules for first time contributors, to preserve the time (and sanity) of the maintainers:
 
 1. AI generated PRs are not allowed, because AI generated code is too hard to review and it is too easy to create weird bugs or add niche contributions that complicate the code base.
 2. Title + description of PR must be less than 2000 characters (and human written) for us to bother reviewing. No need to state every change in the description, that is what the diff is for.
