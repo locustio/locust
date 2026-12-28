@@ -54,3 +54,7 @@ class TestRounding(unittest.TestCase):
         self.assertEqual(1.0, proper_round(1, 2))
         self.assertEqual(5.0, proper_round(5, 2))
         self.assertEqual(9.0, proper_round(9, 2))
+        self.assertEqual(0.0, proper_round(0, 4))
+        self.assertEqual(1e-10, proper_round(1e-10, 10))
+        self.assertEqual(1e-6, proper_round(1e-6, 6))
+        self.assertEqual(-3.0, proper_round(-2.5, 0))

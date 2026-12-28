@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import ipaddress
 import itertools
 import json
 import logging
@@ -11,6 +12,7 @@ from functools import wraps
 from io import StringIO
 from json import dumps
 from typing import TYPE_CHECKING, Any, TypedDict
+from urllib.parse import urlsplit
 
 import gevent
 from flask import (
@@ -133,6 +135,7 @@ class WebUI:
         delayed_start=False,
         userclass_picker_is_active=False,
         build_path: str | None = None,
+        allowed_hosts: list[str] | None = None,
     ):
         """
         Create WebUI instance and start running the web server in a separate greenlet (self.greenlet)
@@ -146,6 +149,8 @@ class WebUI:
         tls_key: A path to a TLS private key
         delayed_start: Whether or not to delay starting web UI until `start()` is called. Delaying web UI start
                        allows for adding Flask routes or Blueprints before accepting requests, avoiding errors.
+        allowed_hosts: Extra host names (without port) accepted in the Host header of state-changing requests.
+                       IP addresses, localhost and the bind host are always accepted. Use "*" to accept any host.
         """
         environment.web_ui = self
         self.stats_csv_writer = stats_csv_writer or stats.StatsCSV(environment, stats.PERCENTILES_TO_REPORT)
@@ -159,6 +164,30 @@ class WebUI:
         app = Flask(__name__)
         CORS(app)
         self.app = app
+
+        self.allowed_hosts = {h.strip().lower() for h in allowed_hosts or [] if h.strip()}
+        if host and host != "*":
+            self.allowed_hosts.add(host.lower())
+
+        @app.before_request
+        def reject_cross_origin_writes() -> Response | None:
+            # Browsers send Origin (and Sec-Fetch-Site) on cross-site POSTs, including plain
+            # form posts that never trigger a CORS preflight. Requests from the web UI itself,
+            # and from non-browser clients (curl, scripts), are not affected.
+            if request.method in ("GET", "HEAD", "OPTIONS"):
+                return None
+            if request.headers.get("Sec-Fetch-Site") == "cross-site":
+                return make_response("Cross-origin request rejected", 403)
+            origin = request.headers.get("Origin")
+            if origin is not None and (origin == "null" or urlsplit(origin).netloc.lower() != request.host.lower()):
+                return make_response("Cross-origin request rejected", 403)
+            # DNS rebinding: a page on attacker.example whose name later resolves to this
+            # machine is same-origin with it, so Origin matches Host. The Host header still
+            # carries the attacker's name, so only accept names this server is known by.
+            if not self._is_allowed_host(request.host):
+                return make_response("Host not allowed (see --web-allowed-hosts)", 403)
+            return None
+
         app.jinja_env.add_extension("jinja2.ext.do")
         app.debug = True
         self.greenlet: gevent.Greenlet | None = None
@@ -365,6 +394,7 @@ class WebUI:
                 if self.userclass_picker_is_active:
                     response_data["user_classes"] = sorted(user_classes.keys())
 
+                request_stats.clear_cache()  # type: ignore[attr-defined]
                 return jsonify(response_data)
             else:
                 return jsonify({"success": False, "message": "No runner", "host": environment.host})
@@ -378,6 +408,7 @@ class WebUI:
             self._cancel_run_time_timer()
             if environment.runner is not None:
                 environment.runner.stop()
+            request_stats.clear_cache()  # type: ignore[attr-defined]
             return jsonify({"success": True, "message": "Test stopped"})
 
         @app_blueprint.route("/stats/reset", methods=["POST"])
@@ -387,6 +418,7 @@ class WebUI:
             if environment.runner is not None:
                 environment.runner.stats.reset_all()
                 environment.runner.exceptions = {}
+            request_stats.clear_cache()  # type: ignore[attr-defined]
             return "ok"
 
         @app_blueprint.route("/stats/report")
@@ -693,6 +725,24 @@ class WebUI:
 
         return wrapper
 
+    def _is_allowed_host(self, host_header: str) -> bool:
+        try:
+            hostname = urlsplit(f"//{host_header}").hostname
+        except ValueError:
+            return False
+        if not hostname:
+            return False
+        if "*" in self.allowed_hosts or hostname in self.allowed_hosts:
+            return True
+        if hostname == "localhost" or hostname.endswith(".localhost"):
+            return True
+        try:
+            ipaddress.ip_address(hostname)
+        except ValueError:
+            return False
+        # A literal IP address cannot be rebound.
+        return True
+
     def update_template_args(self):
         override_host_warning = False
         missing_host_warning = False
@@ -814,4 +864,8 @@ class WebUI:
 
     def _stop_runners(self):
         self._run_time_greenlet = None
+        # MasterRunner.start() ramps up inside the /swarm greenlet, so stop it like /stop does
+        if self._swarm_greenlet is not None:
+            self._swarm_greenlet.kill(block=True)
+            self._swarm_greenlet = None
         self.environment.runner.stop()

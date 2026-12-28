@@ -7,8 +7,13 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager
 
-import httpx
 from openai import OpenAI  # dont forget to install openai
+
+try:
+    import httpx
+except ModuleNotFoundError:
+    # OpenAI SDK 3 installs httpx2 instead of httpx.
+    import httpx2 as httpx
 
 if not "OPENAI_API_KEY" in os.environ:
     raise Exception("You need to set OPENAI_API_KEY env var to use OpenAIUser")
@@ -31,6 +36,7 @@ class OpenAIClient(OpenAI):
                 response.raise_for_status()
             except httpx.HTTPStatusError as e:
                 exception = e
+            usage = response.json().get("usage") or {}
             request_event.fire(
                 request_type=response.request.method,
                 name=self.request_name or response.url.path,
@@ -40,7 +46,7 @@ class OpenAIClient(OpenAI):
                 start_time=response.request.start_time,
                 response_time=response_time,
                 # Store the number of output tokens as response_length instead of the actual payload size because it is more useful
-                response_length=response.json().get("usage", {}).get("output_tokens", 0),
+                response_length=usage.get("output_tokens", usage.get("completion_tokens", 0)),
                 url=response.url,
             )
 

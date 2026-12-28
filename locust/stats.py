@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import csv
 import hashlib
 import json
@@ -759,6 +760,14 @@ class StatsError:
                 # unwrap CatchResponseErrors
                 length = len("CatchResponseError(")
                 unwrapped_error = error[length:-1]
+                try:
+                    # the message is the repr() of a string, so strip its quotes like standalone mode does
+                    literal = ast.literal_eval(unwrapped_error)
+                except (ValueError, SyntaxError):
+                    pass
+                else:
+                    if isinstance(literal, str):
+                        unwrapped_error = literal
             else:
                 unwrapped_error = error
         else:  # in standalone mode, errors are still objects
@@ -1199,6 +1208,10 @@ class StatsCSVFileWriter(StatsCSV):
         Write CSV rows with the *current* stats. By default, only includes the
         Aggregated stats entry, but if self.full_history is set to True, a row for each entry
         will be included.
+
+        Requests/s and Failures/s are always the current (sliding window) rates. The
+        percentiles are the current ones only if self.full_history is set to True, and
+        cover the whole run otherwise.
 
         Note that this method differs from the other methods as it appends time-stamped data to the file, whereas the other methods overwrites the data.
         """

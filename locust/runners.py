@@ -675,6 +675,7 @@ class MasterRunner(DistributedRunner):
         self.worker_index_max = 0
 
         self.clients = WorkerNodes()
+        self._stopped_clients: set[str] = set()
         try:
             self.server = rpc.Server(master_bind_host, master_bind_port)
         except RPCError as e:
@@ -1013,7 +1014,13 @@ class MasterRunner(DistributedRunner):
                     "Got KeyboardInterrupt in client_listener. Other greenlets should catch this and shut down."
                 )
                 continue
-            self.handle_message(client_id, msg)
+            try:
+                self.handle_message(client_id, msg)
+            except StopTest:
+                raise
+            except Exception:
+                # nothing restarts this greenlet, so one bad message must not end it
+                logger.exception(f"Failed to handle message from worker {client_id}")
 
     def handle_message(self, client_id: str, msg: Message) -> None:
         match msg.type:
@@ -1031,8 +1038,10 @@ class MasterRunner(DistributedRunner):
                             f"A worker ({client_id}) running a different version ({msg.data}) connected, master version is {__version__}"
                         )
                 self.send_message("ack", client_id=client_id, data={"index": self.get_worker_index(client_id)})
-                self.environment.events.worker_connect.fire(client_id=msg.node_id)
                 client_already_connected = client_id in self.clients
+                if not client_already_connected and client_id not in self._stopped_clients:
+                    self.environment.events.worker_connect.fire(client_id=msg.node_id)
+                self._stopped_clients.discard(client_id)
                 self.clients[client_id] = WorkerNode(client_id, heartbeat_liveness=HEARTBEAT_LIVENESS)
                 if self._users_dispatcher is not None:
                     self._users_dispatcher.add_worker(worker_node=self.clients[client_id])
@@ -1103,6 +1112,7 @@ class MasterRunner(DistributedRunner):
                     return
                 client = self.clients[msg.node_id]
                 del self.clients[msg.node_id]
+                self._stopped_clients.add(msg.node_id)
                 if self._users_dispatcher is not None:
                     self._users_dispatcher.remove_worker(client)
                     if not self._users_dispatcher.dispatch_in_progress and self.state == STATE_RUNNING:
@@ -1156,6 +1166,7 @@ class MasterRunner(DistributedRunner):
             case "logs":
                 self.environment.update_worker_logs(msg.data)
             case "quit":
+                self._stopped_clients.discard(msg.node_id)
                 if msg.node_id in self.clients:
                     client = self.clients[msg.node_id]
                     del self.clients[msg.node_id]

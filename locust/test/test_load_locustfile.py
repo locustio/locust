@@ -1,18 +1,24 @@
 from locust import main
-from locust.argument_parser import get_parser
+from locust.argument_parser import download_locustfile_from_url, get_parser, parse_locustfiles_from_master
 from locust.main import create_environment
 from locust.user import HttpUser, TaskSet, User
 from locust.user.users import PytestUser
 from locust.util.load_locustfile import is_user_class
 
+import importlib.util
 import os
+import py_compile
+import stat
+import sys
 import textwrap
+from tempfile import TemporaryDirectory
+from unittest import mock
 
 import gevent.pywsgi
 
 from .mock_locustfile import MOCK_LOCUSTFILE_CONTENT, mock_locustfile
 from .testcases import LocustTestCase
-from .util import get_locustfiles_from_args, temporary_file
+from .util import clear_all_functools_lru_cache, get_locustfiles_from_args, temporary_file
 
 
 class TestLoadLocustfile(LocustTestCase):
@@ -66,6 +72,24 @@ class TestLoadLocustfile(LocustTestCase):
     def test_load_locust_file_with_a_dot_in_filename(self):
         with mock_locustfile(filename_prefix="mocked.locust.file") as mocked:
             _user_classes, _shape_classes = main.load_locustfile(mocked.file_path)
+
+    def test_load_locust_file_keeps_sys_path_entries_it_did_not_add(self):
+        content = "import sys\nsys.path.insert(0, 'added-by-locustfile')\n"
+        for directory_on_path in (False, True):
+            original_path = sys.path.copy()
+            with self.subTest(directory_on_path=directory_on_path), temporary_file(content) as file_path:
+                directory = os.path.dirname(file_path)
+                if directory_on_path:
+                    sys.path.append(directory)
+                try:
+                    main.load_locustfile(file_path)
+                    self.assertEqual(sys.path[0], "added-by-locustfile")
+                    # still there if something was put in front of it, so imports from it keep working
+                    self.assertEqual(sys.path.count(directory), 1)
+                    if directory_on_path:
+                        self.assertEqual(sys.path[-1], directory)
+                finally:
+                    sys.path[:] = original_path
 
     def test_return_docstring_and_user_classes(self):
         with mock_locustfile() as mocked:
@@ -270,6 +294,79 @@ class TestLoadLocustfile(LocustTestCase):
         self.assertEqual(len(locustfiles), 1)
         with open(locustfiles[0], "rb") as f:
             self.assertEqual(content, f.read())
+
+    def _assert_ignores_files_in_shared_temp_dir(self, download):
+        """download gets the content of a locustfile called downloaded_locustfile.py and returns its path"""
+        module_name = "planted_in_temp_dir"
+        content = f"""
+from locust import User
+
+try:
+    import {module_name}
+except ImportError:
+    pass
+
+class DownloadedUser(User):
+    pass
+"""
+        for planted in ("module", "bytecode"):
+            with (
+                self.subTest(planted=planted),
+                TemporaryDirectory() as shared_dir,
+                mock.patch("tempfile.tempdir", shared_dir),
+            ):
+                clear_all_functools_lru_cache()  # forget the download directory of an earlier test
+                # someone else's file, already there before the download
+                planted_file = os.path.join(shared_dir, f"{module_name}.py")
+                with open(planted_file, "w") as f:
+                    f.write("")
+                if planted == "bytecode":
+                    py_compile.compile(
+                        planted_file,
+                        cfile=importlib.util.cache_from_source(os.path.join(shared_dir, "downloaded_locustfile.py")),
+                        invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+                    )
+                path = download(content)
+                try:
+                    user_classes, _ = main.load_locustfile(path)
+                    self.assertNotIn(module_name, sys.modules)
+                finally:
+                    sys.modules.pop(module_name, None)
+                self.assertEqual(["DownloadedUser"], list(user_classes))
+                if os.name != "nt":
+                    self.assertEqual(0o700, stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode))
+
+    def test_locustfile_from_url_ignores_files_in_shared_temp_dir(self):
+        def download(content):
+            def app(environ, start_response):
+                start_response("200 OK", [("Content-Type", "text/x-python")])
+                return [content.encode("utf-8")]
+
+            server = gevent.pywsgi.WSGIServer(("127.0.0.1", 0), app, log=None)
+            server.start()
+            try:
+                return download_locustfile_from_url(f"http://127.0.0.1:{server.server_port}/downloaded_locustfile.py")
+            finally:
+                server.stop()
+
+        self._assert_ignores_files_in_shared_temp_dir(download)
+
+    def test_locustfile_from_master_ignores_files_in_shared_temp_dir(self):
+        def download(content):
+            return parse_locustfiles_from_master([{"filename": "downloaded_locustfile.py", "contents": content}])[0]
+
+        self._assert_ignores_files_in_shared_temp_dir(download)
+
+    def test_locustfiles_from_master_can_import_each_other(self):
+        paths = parse_locustfiles_from_master(
+            [
+                {"filename": "distributed_a.py", "contents": "from locust import User\nclass UserA(User):\n    pass\n"},
+                {"filename": "distributed_b.py", "contents": "from distributed_a import UserA\n"},
+            ]
+        )
+        # b first, so that a is not in sys.modules yet
+        user_classes, _ = main.load_locustfile(paths[1])
+        self.assertEqual(["UserA"], list(user_classes))
 
     def test_profile_flag(self):
         options = get_parser().parse_args()

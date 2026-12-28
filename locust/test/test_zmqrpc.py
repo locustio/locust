@@ -1,9 +1,10 @@
-from locust.exception import RPCError, RPCSendError
+from locust.exception import RPCError, RPCReceiveError, RPCSendError
 from locust.rpc import Message, zmqrpc
 from locust.test.testcases import LocustTestCase
 
 from time import sleep
 
+import msgpack
 import zmq
 
 
@@ -42,6 +43,21 @@ class ZMQRPC_tests(LocustTestCase):
         self.assertEqual(msg.type, "test")
         self.assertEqual(msg.data, "message")
         self.assertEqual(msg.node_id, "identity")
+
+    def test_malformed_message_raises_rpc_receive_error(self):
+        malformed_messages = {
+            "empty": b"",
+            "truncated": Message("test", "message", "identity").serialize()[:-1],
+            "not a sequence": msgpack.dumps(1),
+            "wrong number of fields": msgpack.dumps(("test", "message")),
+            "bad datetime": msgpack.dumps(("test", {"__datetime__": True}, "identity")),
+        }
+        for name, payload in malformed_messages.items():
+            with self.subTest(name):
+                self.client.socket.send(payload)
+                with self.assertRaises(RPCReceiveError) as context:
+                    self.server.recv_from_client()
+                self.assertEqual(context.exception.addr, "identity")
 
     def test_client_retry(self):
         server = zmqrpc.Server("*", 0)

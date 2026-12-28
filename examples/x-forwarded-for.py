@@ -4,6 +4,7 @@ import random
 
 
 class ForwardedForUser(HttpUser):
+    abstract = True
     subnet = "10.10."
 
     def __init__(self, environment):
