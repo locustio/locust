@@ -2,11 +2,24 @@
 Changelog Highlights
 ####################
 
-For full details of changes, please see https://github.com/locustio/locust/releases or https://github.com/locustio/locust/blob/master/CHANGELOG.md
+| 
+| 
 
-2.44.2 and onwards
-==================
-* This file will no longer be updated for each release. Check the github releases page instead!
+This page is no longer kept up to date. Check the `GitHub releases page <https://github.com/locustio/locust/releases>`_ instead.
+================================================================================================================================
+| 
+| 
+| 
+| 
+| 
+| 
+| 
+| 
+| 
+| 
+
+Old releases
+============
 
 2.44.1
 ======
