@@ -91,6 +91,7 @@ def test_openai_request_event(monkeypatch, status, path, body, tokens):
         ("502 Bad Gateway", "text/html", b"<html>Bad Gateway</html>"),
         ("503 Service Unavailable", "text/plain", b""),
         ("500 Internal Server Error", "application/json", b'["not an object"]'),
+        ("200 OK", "application/json", b'{"usage":{"output_tokens":"7"}}'),
         ("200 OK", "text/event-stream", b"data: [DONE]\n\n"),
     ],
 )

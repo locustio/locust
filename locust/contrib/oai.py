@@ -23,9 +23,10 @@ def _output_tokens(response) -> int:
     """Get the number of output tokens, or 0 if the body has none (e.g. an HTML error page or a streamed response)"""
     try:
         usage = response.json()["usage"]
-        return usage.get("output_tokens", usage.get("completion_tokens")) or 0
+        tokens = usage.get("output_tokens", usage.get("completion_tokens"))
     except (AttributeError, KeyError, TypeError, ValueError):
         return 0
+    return tokens if type(tokens) is int and tokens > 0 else 0
 
 
 class OpenAIClient(OpenAI):
