@@ -1,6 +1,8 @@
 import os
 
-if os.getenv("LOCUST_PLAYWRIGHT", None):
+from .util.flags import env_flag
+
+if env_flag("LOCUST_PLAYWRIGHT"):
     print("LOCUST_PLAYWRIGHT setting is no longer needed (because locust-plugins no longer installs trio)")
     print("Uninstall trio package and remove the setting.")
     try:
@@ -10,12 +12,12 @@ if os.getenv("LOCUST_PLAYWRIGHT", None):
         # dont show a massive callstack if trio is not installed
         os._exit(1)
 
-if not os.getenv("LOCUST_SKIP_MONKEY_PATCH", None):
+if not env_flag("LOCUST_SKIP_MONKEY_PATCH"):
     from gevent import monkey, queue
 
     monkey.patch_all()
 
-    if not os.getenv("LOCUST_SKIP_URLLIB3_PATCH", None):
+    if not env_flag("LOCUST_SKIP_URLLIB3_PATCH"):
         import urllib3
 
         urllib3.connectionpool.ConnectionPool.QueueCls = queue.LifoQueue
