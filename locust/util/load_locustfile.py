@@ -71,12 +71,14 @@ def load_locustfile(path) -> tuple[dict[str, type[User]], list[LoadTestShape]]:
     loader.exec_module(imported)
 
     # Remove directory from path if we added it ourselves (just to be neat)
-    if added_to_path:
+    # unless the locustfile put something in front of it
+    if added_to_path and sys.path[0] == directory:
         del sys.path[0]
     # Put back in original index if we moved it
-    if index is not None:
-        sys.path.insert(index + 1, directory)
-        del sys.path[0]
+    if index is not None and directory in sys.path:
+        added_in_front = sys.path.index(directory)
+        sys.path.remove(directory)
+        sys.path.insert(index + added_in_front, directory)
     # Return our two-tuple
     user_classes = {name: value for name, value in vars(imported).items() if is_user_class(value)}
 

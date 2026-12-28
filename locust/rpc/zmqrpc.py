@@ -55,7 +55,8 @@ class BaseSocket:
             raise RPCError("ZMQ network broken") from e
         try:
             msg = Message.unserialize(data[1])
-        except (UnicodeDecodeError, msgerr.ExtraData) as e:
+        except Exception as e:
+            # the message can come from anything that connects to the port, so decoding it can fail in many ways
             raise RPCReceiveError("ZMQ interrupted or corrupted message", addr=addr) from e
         return addr, msg
 

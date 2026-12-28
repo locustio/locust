@@ -1014,7 +1014,13 @@ class MasterRunner(DistributedRunner):
                     "Got KeyboardInterrupt in client_listener. Other greenlets should catch this and shut down."
                 )
                 continue
-            self.handle_message(client_id, msg)
+            try:
+                self.handle_message(client_id, msg)
+            except StopTest:
+                raise
+            except Exception:
+                # nothing restarts this greenlet, so one bad message must not end it
+                logger.exception(f"Failed to handle message from worker {client_id}")
 
     def handle_message(self, client_id: str, msg: Message) -> None:
         match msg.type:

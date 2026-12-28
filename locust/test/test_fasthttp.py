@@ -231,6 +231,46 @@ class TestFastHttpSession(WebserverTestCase):
             stream=True,
         )
 
+    def _iter_content_client(self, body, content_type="text/plain; charset=utf-8"):
+        def application(environ, start_response):
+            start_response("200 OK", [("Content-Type", content_type)])
+            return [body]
+
+        server = WSGIServer(("127.0.0.1", 0), application, log=None)
+        server.start()
+        self.addCleanup(server.stop)
+        return FastHttpSession(f"http://127.0.0.1:{server.server_port}", self.environment.events.request, user=None)
+
+    def test_iter_content_decodes_a_multibyte_character_split_between_reads(self):
+        body = "héllo wörld é界😀".encode()
+        client = self._iter_content_client(body)
+        # one byte per read: every multi-byte character is split between two reads
+        self.assertEqual(list(body.decode("utf-8")), list(client.get("/", stream=True).iter_content(chunk_size=1)))
+
+    def test_iter_content_replaces_a_character_split_between_reads_when_the_rest_is_invalid(self):
+        # the first byte of "é" is buffered by the decoder, then an invalid byte arrives
+        body = "é".encode()[:1] + b"\xff"
+        client = self._iter_content_client(body)
+        chunks = list(client.get("/", stream=True).iter_content(chunk_size=1))
+        self.assertEqual([str], [type(chunk) for chunk in chunks])
+        # nothing disappears: the same text comes out as decoding the whole body at once
+        self.assertEqual(body.decode("utf-8", errors="replace"), "".join(chunks))
+
+    def test_iter_content_replaces_a_character_the_body_ends_in_the_middle_of(self):
+        body = b"h" + "é".encode()[:-1]
+        client = self._iter_content_client(body)
+        self.assertEqual(["h", "\ufffd"], list(client.get("/", stream=True).iter_content(chunk_size=1)))
+
+    def test_iter_content_decodes_with_the_charset_the_response_declares(self):
+        body = "héllo".encode("latin-1")
+        client = self._iter_content_client(body, content_type="text/plain; charset=latin-1")
+        self.assertEqual("héllo", "".join(client.get("/", stream=True).iter_content(chunk_size=1)))
+
+    def test_iter_content_hands_over_bytes_for_a_charset_python_does_not_know(self):
+        body = b"\xe9"
+        client = self._iter_content_client(body, content_type="text/plain; charset=bogus-charset")
+        self.assertEqual([body], list(client.get("/", stream=True).iter_content(chunk_size=1024)))
+
     def test_slow_redirect(self):
         s = self.get_client()
         url = "/redirect?url=/redirect&delay=0.5"
@@ -667,6 +707,25 @@ class TestFastHttpUserClass(WebserverTestCase):
         self.assertEqual("hello", r.text)
         self.assertEqual({"X-Header-Test": "hello"}, headers)
 
+    def test_client_leaves_out_headers_set_to_none(self):
+        # Like HttpSession, a header set to None is not sent, also when it overrides a default header
+        def application(environ, start_response):
+            sent = sorted(f"{key}={value}" for key, value in environ.items() if key.startswith("HTTP_X_"))
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            return ["\n".join(sent).encode()]
+
+        server = WSGIServer(("127.0.0.1", 0), application, log=None)
+        server.start()
+        self.addCleanup(server.stop)
+
+        class MyUser(FastHttpUser):
+            host = f"http://127.0.0.1:{server.server_port}"
+            default_headers = {"X-Default": "kept", "X-Dropped-Default": "dropped"}
+
+        locust = MyUser(self.environment)
+        r = locust.client.get("/", headers={"X-Given": "kept", "X-None": None, "X-Dropped-Default": None})
+        self.assertEqual("HTTP_X_DEFAULT=kept\nHTTP_X_GIVEN=kept", r.text)
+
     def test_client_get(self):
         class MyUser(FastHttpUser):
             host = "http://127.0.0.1:%i" % self.port
@@ -965,6 +1024,16 @@ class TestFastHttpUserClass(WebserverTestCase):
         locust = MyUser(self.environment)
         self.assertEqual("http://example.com", locust.client.base_url)
         self.assertEqual(_construct_basic_auth_str("locust", "p@ss/word"), locust.client.auth_header)
+
+    def test_client_basic_auth_blank_username_or_password(self):
+        for username, password in (("apikey", ""), ("", "token")):
+
+            class MyUser(FastHttpUser):
+                host = f"http://{username}:{password}@example.com"
+
+            locust = MyUser(self.environment)
+            self.assertEqual("http://example.com", locust.client.base_url)
+            self.assertEqual(_construct_basic_auth_str(username, password), locust.client.auth_header)
 
     def test_client_basic_auth_ipv6_host(self):
         class MyUser(FastHttpUser):
