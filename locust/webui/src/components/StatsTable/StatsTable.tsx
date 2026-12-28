@@ -7,7 +7,7 @@ import { ISwarmStat } from 'types/ui.types';
 
 const percentilesToStatisticsRows = swarmTemplateArgs.percentilesToStatistics
   ? swarmTemplateArgs.percentilesToStatistics.map(percentile => ({
-      title: `${percentile * 100}%ile (ms)`,
+      title: `${percentile * 100}%ile`,
       key: `responseTimePercentile${percentile}` as keyof ISwarmStat,
       round: 2,
     }))
@@ -18,12 +18,12 @@ export const baseTableStructure = [
   { key: 'name', title: 'Name' },
   { key: 'numRequests', title: '# Requests' },
   { key: 'numFailures', title: '# Fails' },
-  { key: 'medianResponseTime', title: 'Median (ms)', round: 2 },
-  ...percentilesToStatisticsRows,
   { key: 'avgResponseTime', title: 'Average (ms)', round: 2 },
-  { key: 'minResponseTime', title: 'Min (ms)' },
-  { key: 'maxResponseTime', title: 'Max (ms)' },
-  { key: 'avgContentLength', title: 'Average size (bytes)', round: 2 },
+  { key: 'medianResponseTime', title: 'Median', round: 2 },
+  ...percentilesToStatisticsRows,
+  { key: 'minResponseTime', title: 'Min' },
+  { key: 'maxResponseTime', title: 'Max' },
+  { key: 'avgContentLength', title: 'Avg size (bytes)', round: 2 },
   { key: 'currentRps', title: 'Current RPS', round: 2 },
   { key: 'currentFailPerSec', title: 'Current Failures/s', round: 2 },
 ];
