@@ -35,6 +35,16 @@ Before you open a pull request, make sure all the tests work. And if you are add
 
 If you're in a hurry or don't have access to a development environment, you can simply use `Codespaces <https://github.com/features/codespaces>`_, the github cloud development environment.  On your fork page, just click on *Code* then on *Create codespace on <branch name>*, and voila, you're ready to code and test.
 
+PR Rules
+========
+
+Because of a large influx of low-quality and AI-generated pull requests, we have established the following rules to preserve the time (and sanity) of the maintainers:
+
+1. Purely AI generated PRs are not allowed, because AI generated code is too hard to review and it is too easy to submit low quality/niche contributions that don't carry their own weight.
+2. Title + description of PR must be less than 500 characters (and human written) for us to bother reviewing. No need to state every change in the description, that is what the diff is for.
+
+PRs breaking these rules will be closed without review (using `pr-manager.py <https://github.com/locustio/locust/tree/master/.github/pr-manager.py>`_), but feel free to reopen them after making the necessary changes.
+
 Testing your changes
 ====================
 

@@ -22,8 +22,9 @@ if not "OPENAI_API_KEY" in os.environ:
 def _output_tokens(response) -> int:
     """Get the number of output tokens, or 0 if the body has none (e.g. an HTML error page or a streamed response)"""
     try:
-        return response.json()["usage"]["output_tokens"] or 0
-    except (KeyError, TypeError, ValueError):
+        usage = response.json()["usage"]
+        return usage.get("output_tokens", usage.get("completion_tokens")) or 0
+    except (AttributeError, KeyError, TypeError, ValueError):
         return 0
 
 
