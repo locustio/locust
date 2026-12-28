@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar, final
 
 from gevent import GreenletExit, greenlet
 from gevent.pool import Group
-from geventhttpclient.useragent import ConnectionError
+from geventhttpclient.useragent import RequestError as ConnectionError  # rename for backwards compatibility
 from requests.exceptions import RequestException
 from urllib3 import PoolManager
 
