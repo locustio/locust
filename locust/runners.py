@@ -949,8 +949,11 @@ class MasterRunner(DistributedRunner):
                             self.start(self.target_user_count, self.spawn_rate)
                     if self.worker_count <= 0:
                         logger.info("The last worker went missing, stopping test.")
+                        was_running = self.state in (STATE_RUNNING, STATE_SPAWNING)
                         self.stop()
                         self.check_stopped()
+                        if was_running and self.environment.parsed_options and self.environment.parsed_options.headless:
+                            self.quit()
                 else:
                     client.heartbeat -= 1
 
@@ -1180,8 +1183,9 @@ class MasterRunner(DistributedRunner):
                     )
                     if self.worker_count <= 0:
                         logger.info("The last worker quit, stopping test.")
+                        was_running = self.state in (STATE_RUNNING, STATE_SPAWNING)
                         self.stop()
-                        if self.environment.parsed_options and self.environment.parsed_options.headless:
+                        if was_running and self.environment.parsed_options and self.environment.parsed_options.headless:
                             self.quit()
             case "exception":
                 self.log_exception(msg.node_id, msg.data["msg"], msg.data["traceback"])
