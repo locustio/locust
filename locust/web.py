@@ -340,7 +340,10 @@ class WebUI:
                         if isinstance(parsed_options_value, bool):
                             parsed_options_dict[key] = value == "true"
                         elif parsed_options_value is None:
-                            parsed_options_dict[key] = value
+                            if key in argument_parser.get_parser().multiple_args_included_in_web_ui:
+                                parsed_options_dict[key] = request.form.getlist(key)
+                            else:
+                                parsed_options_dict[key] = value
                         elif isinstance(parsed_options_value, list):
                             if "," in value:
                                 value_as_list = value.split(",")

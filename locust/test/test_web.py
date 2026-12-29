@@ -995,6 +995,42 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
         self.assertEqual([4], my_dict["def_mult_list_one_arg"])
         self.assertEqual([2, 3], my_dict["def_mult_list_many_arg"])
 
+    def test_swarm_multiple_argument_without_default(self):
+        class MyUser(User):
+            host = "http://example.com"
+            wait_time = constant(1)
+
+            @task
+            def my_task(self):
+                pass
+
+        @locust.events.init_command_line_parser.add_listener
+        def _(parser):
+            parser.add_argument("--many-regions", choices=["eu", "us", "asia"], is_multiple=True)
+            parser.add_argument("--one-region", choices=["eu", "us", "asia"], is_multiple=True)
+            parser.add_argument("--single-value", choices=["eu", "us", "asia"])
+
+        self.environment.user_classes = [MyUser]
+        self.environment.parsed_options = get_parser().parse_args([])
+        self.environment.web_ui.parsed_options = self.environment.parsed_options
+
+        response = requests.post(
+            "http://127.0.0.1:%i/swarm" % self.web_port,
+            data={
+                "user_count": 1,
+                "spawn_rate": 1,
+                "host": "",
+                "many_regions": ["eu", "asia"],
+                "one_region": ["us"],
+                "single_value": "eu",
+            },
+        )
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(["eu", "asia"], self.environment.parsed_options.many_regions)
+        self.assertEqual(["us"], self.environment.parsed_options.one_region)
+        self.assertEqual("eu", self.environment.parsed_options.single_value)
+
     def test_swarm_override_command_line_argument(self):
         my_dict = {}
 
