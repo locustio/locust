@@ -69,15 +69,12 @@ class TestDeprecation(unittest.TestCase):
                 self.assertEqual(cls.task_set, value)
                 self.assertEqual(caught, [])
 
-    def test_task_set_subclass_emits_deprecation_warning(self):
+    def test_task_set_subclass_raises(self):
         from locust import TaskSet, User
+        from locust.exception import LocustError
 
         class MyTaskSet(TaskSet):
             pass
 
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always", DeprecationWarning)
-            type("DeprecatedTaskSetUser", (User,), {"task_set": MyTaskSet})
-        self.assertEqual(len(caught), 1)
-        self.assertTrue(issubclass(caught[0].category, DeprecationWarning))
-        self.assertIn("User.task_set is deprecated", str(caught[0].message))
+        with self.assertRaisesRegex(LocustError, r"User\.task_set attribute was removed.*tasks = \[MyTaskSet\]"):
+            type("RemovedTaskSetUser", (User,), {"task_set": MyTaskSet})
