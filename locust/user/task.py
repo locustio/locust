@@ -379,18 +379,26 @@ class TaskSet(metaclass=TaskSetMeta):
                 else:
                     raise RescheduleTask(e.reschedule) from e
             except (StopUser, StopTest, GreenletExit):
-                try:
-                    self.on_stop()
-                except Exception:
-                    logging.error("Uncaught exception in on_stop: \n%s", traceback.format_exc())
+                self._on_stop_when_user_stops()
                 raise
             except Exception as e:
                 self.user.environment.events.user_error.fire(user_instance=self, exception=e, tb=e.__traceback__)
                 if self.user.environment.catch_exceptions:
                     logger.error("%s\n%s", e, traceback.format_exc())
-                    self.wait()
+                    try:
+                        self.wait()
+                    except (StopUser, StopTest, GreenletExit):
+                        # the handler above doesn't see what is raised in here
+                        self._on_stop_when_user_stops()
+                        raise
                 else:
                     raise
+
+    def _on_stop_when_user_stops(self):
+        try:
+            self.on_stop()
+        except Exception:
+            logging.error("Uncaught exception in on_stop: \n%s", traceback.format_exc())
 
     def execute_next_task(self):
         self.execute_task(self._task_queue.popleft())

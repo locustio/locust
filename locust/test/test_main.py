@@ -91,6 +91,7 @@ class AnyUser(User):
             timeout=5,
             text=True,
         ).strip()
+        print(output)
         self.assertTrue(output.startswith("Usage: locust [options] [UserClass"))
         self.assertIn("Common options:", output)
         self.assertIn("--locustfile <filename>", output)

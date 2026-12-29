@@ -76,12 +76,3 @@ API
     :maxdepth: 2
 
     api
-
-
-Changelog
----------
-
-.. toctree ::
-    :maxdepth: 2
-
-    changelog
