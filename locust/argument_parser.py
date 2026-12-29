@@ -190,7 +190,7 @@ def download_locustfile_from_url(url: str) -> str:
     Attempt to download and save locustfile from url.
     Returns path to downloaded file.
     """
-    require_https = os.getenv("LOCUST_DISALLOW_INSECURE_LOCUSTFILE_DOWNLOAD", "").strip().lower() not in (
+    require_https = os.getenv("LOCUST_REQUIRE_SECURE_LOCUSTFILE_DOWNLOAD", "").strip().lower() not in (
         "",
         "0",
         "false",
