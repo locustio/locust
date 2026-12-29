@@ -3,6 +3,7 @@ from locust.util.timespan import parse_timespan
 from locust.util.url import is_url
 
 import unittest
+import warnings
 
 
 class TestParseTimespan(unittest.TestCase):
@@ -58,3 +59,26 @@ class TestRounding(unittest.TestCase):
         self.assertEqual(1e-10, proper_round(1e-10, 10))
         self.assertEqual(1e-6, proper_round(1e-6, 6))
         self.assertEqual(-3.0, proper_round(-2.5, 0))
+
+
+class TestDeprecation(unittest.TestCase):
+    def test_non_class_task_set_attribute_does_not_raise(self):
+        from locust import User
+
+        for value in (None, "not_a_class", {}, 123):
+            with self.subTest(task_set=value):
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always", DeprecationWarning)
+                    cls = type("ExampleUser", (User,), {"task_set": value})
+                self.assertEqual(cls.task_set, value)
+                self.assertEqual(caught, [])
+
+    def test_task_set_subclass_raises(self):
+        from locust import TaskSet, User
+        from locust.exception import LocustError
+
+        class MyTaskSet(TaskSet):
+            pass
+
+        with self.assertRaisesRegex(LocustError, r"User\.task_set attribute was removed.*tasks = \[MyTaskSet\]"):
+            type("RemovedTaskSetUser", (User,), {"task_set": MyTaskSet})
