@@ -982,6 +982,71 @@ class TestLocustRunner(LocustRunnerTestCase):
         runner._users_dispatcher.__iter__.assert_called_once()
         runner.stop()
 
+    def test_stop_kills_shape_greenlet_even_when_shape_class_cleared(self):
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task
+            def my_task(self):
+                pass
+
+        class TestShape(LoadTestShape):
+            def tick(self):
+                if self.get_run_time() < 10:
+                    return 2, 2
+                return None
+
+        environment = Environment(user_classes=[MyUser], shape_class=TestShape())
+        runner = LocalRunner(environment)
+        try:
+            runner.start_shape()
+            gevent.sleep(0.2)
+            shape_greenlet = runner.shape_greenlet
+            self.assertIsNotNone(shape_greenlet)
+            self.assertFalse(shape_greenlet.dead)
+
+            environment.shape_class = None
+            runner.stop()
+
+            self.assertIsNone(runner.shape_greenlet)
+            self.assertIsNone(runner.shape_last_tick)
+            self.assertTrue(shape_greenlet.dead)
+        finally:
+            runner.quit()
+
+    def test_shape_worker_clears_shape_greenlet_after_tick_exception(self):
+        class MyUser(User):
+            wait_time = constant(1)
+
+            @task
+            def my_task(self):
+                pass
+
+        should_fail = True
+
+        class FlakyShape(LoadTestShape):
+            def tick(self):
+                if should_fail:
+                    raise RuntimeError("tick boom")
+                return 2, 2
+
+        environment = Environment(user_classes=[MyUser], shape_class=FlakyShape())
+        runner = LocalRunner(environment)
+        try:
+            runner.start_shape()
+            gevent.sleep(0.1)
+            self.assertIsNone(runner.shape_greenlet)
+            self.assertIsNone(runner.shape_last_tick)
+
+            should_fail = False
+            runner.start_shape()
+            gevent.sleep(0.2)
+            self.assertIsNotNone(runner.shape_greenlet)
+            self.assertFalse(runner.shape_greenlet.dead)
+            self.assertEqual(2, runner.user_count)
+        finally:
+            runner.quit()
+
 
 class TestMasterWorkerRunners(LocustTestCase):
     def test_distributed_integration_run(self):
@@ -3324,6 +3389,40 @@ class TestMasterRunner(LocustRunnerTestCase):
             # Wait to ensure shape_worker has stopped the test
             sleep(3)
             self.assertEqual("stopped", master.state, "The test has not been stopped by the shape class")
+
+    def test_master_stop_kills_shape_greenlet_even_when_shape_class_cleared(self):
+        class MyUser(User):
+            @task
+            def my_task(self):
+                pass
+
+        class TestShape(LoadTestShape):
+            def tick(self):
+                if self.get_run_time() < 10:
+                    return 2, 2
+                return None
+
+        self.environment.shape_class = TestShape()
+
+        with mock.patch("locust.rpc.rpc.Server", mocked_rpc()) as server:
+            master = self.get_runner(user_classes=[MyUser])
+            try:
+                server.mocked_send(Message("client_ready", __version__, "fake_client0"))
+                self.environment.shape_class.reset_time()
+                master.start_shape()
+                gevent.sleep(0.2)
+                shape_greenlet = master.shape_greenlet
+                self.assertIsNotNone(shape_greenlet)
+                self.assertFalse(shape_greenlet.dead)
+
+                self.environment.shape_class = None
+                master.stop(send_stop_to_client=False)
+
+                self.assertIsNone(master.shape_greenlet)
+                self.assertIsNone(master.shape_last_tick)
+                self.assertTrue(shape_greenlet.dead)
+            finally:
+                master.quit()
 
     def test_exception_in_task(self):
         class MyUser(User):

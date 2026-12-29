@@ -356,8 +356,14 @@ class WebUI:
                         else:
                             parsed_options_dict[key] = type(parsed_options_value)(value)
 
+            if self._swarm_greenlet is not None:
+                self._swarm_greenlet.kill(block=True)
+                self._swarm_greenlet = None
+            self._cancel_run_time_timer()
+
             if environment.shape_class and environment.runner is not None:
                 environment.runner.start_shape()
+                request_stats.clear_cache()  # type: ignore[attr-defined]
                 return jsonify(
                     {
                         "success": True,
@@ -365,11 +371,6 @@ class WebUI:
                         "host": environment.host,
                     }
                 )
-
-            if self._swarm_greenlet is not None:
-                self._swarm_greenlet.kill(block=True)
-                self._swarm_greenlet = None
-            self._cancel_run_time_timer()
 
             if environment.runner is not None:
                 if (
@@ -382,6 +383,7 @@ class WebUI:
                     err_msg = "Missing or invalid user_count or spawn_rate from /swarm request"
                     logger.error(err_msg)
                     return jsonify({"success": False, "message": err_msg, "host": environment.host})
+                environment.runner._stop_shape_worker()
                 self._swarm_greenlet = gevent.spawn(environment.runner.start, user_count, spawn_rate)
                 self._swarm_greenlet.link_exception(greenlet_exception_handler)
                 response_data: dict[str, Any] = {
