@@ -339,44 +339,54 @@ class Runner:
         if self.environment.shape_class is not None:
             self.environment.shape_class.reset_time()
 
+    def _stop_shape_worker(self) -> None:
+        if self.shape_greenlet is not None and self.shape_greenlet is not greenlet.getcurrent():
+            self.shape_greenlet.kill(block=True)
+            self.shape_greenlet = None
+        if self.shape_greenlet is not greenlet.getcurrent():
+            self.shape_last_tick = None
+
     def shape_worker(self) -> None:
         logger.info("Shape worker starting")
-        while self.state == STATE_INIT or self.state == STATE_SPAWNING or self.state == STATE_RUNNING:
-            shape_adjustment_start = time.time()
-            current_tick = self.environment.shape_class.tick() if self.environment.shape_class is not None else None
-            if current_tick is None:
-                logger.info("Shape test stopping")
-                if self.environment.parsed_options and self.environment.parsed_options.headless:
-                    self.quit()
-                else:
-                    self.stop()
+        try:
+            while self.state == STATE_INIT or self.state == STATE_SPAWNING or self.state == STATE_RUNNING:
+                shape_adjustment_start = time.time()
+                current_tick = self.environment.shape_class.tick() if self.environment.shape_class is not None else None
+                if current_tick is None:
+                    logger.info("Shape test stopping")
+                    if self.environment.parsed_options and self.environment.parsed_options.headless:
+                        self.quit()
+                    else:
+                        self.stop()
+                    return
+                elif self.shape_last_tick != current_tick:
+                    if len(current_tick) == 2:
+                        user_count, spawn_rate = current_tick
+                        user_classes = None
+                    else:
+                        user_count, spawn_rate, user_classes = current_tick
+                    logger.info("Shape test updating to %d users at %.2f spawn rate" % (user_count, spawn_rate))
+                    # TODO: This `self.start()` call is blocking until the ramp-up is completed. This can leads
+                    #       to unexpected behaviours such as the one in the following example:
+                    #       A load test shape has the following stages:
+                    #           stage 1: (user_count=100, spawn_rate=1) for t < 50s
+                    #           stage 2: (user_count=120, spawn_rate=1) for t < 100s
+                    #           stage 3: (user_count=130, spawn_rate=1) for t < 120s
+                    #        Because the first stage will take 100s to complete, the second stage
+                    #        will be skipped completely because the shape worker will be blocked
+                    #        at the `self.start()` of the first stage.
+                    #        Of course, this isn't a problem if the load test shape is well-defined.
+                    #        We should probably use a `gevent.timeout` with a duration a little over
+                    #        `(user_count - prev_user_count) / spawn_rate` in order to limit the runtime
+                    #        of each load test shape stage.
+                    self.start(user_count=user_count, spawn_rate=spawn_rate, user_classes=user_classes)
+                    self.shape_last_tick = current_tick
+                shape_adjustment_time_ms = time.time() - shape_adjustment_start
+                gevent.sleep(max(1 - shape_adjustment_time_ms, 0))
+        finally:
+            if self.shape_greenlet is greenlet.getcurrent():
                 self.shape_greenlet = None
                 self.shape_last_tick = None
-                return
-            elif self.shape_last_tick != current_tick:
-                if len(current_tick) == 2:
-                    user_count, spawn_rate = current_tick
-                    user_classes = None
-                else:
-                    user_count, spawn_rate, user_classes = current_tick
-                logger.info("Shape test updating to %d users at %.2f spawn rate" % (user_count, spawn_rate))
-                # TODO: This `self.start()` call is blocking until the ramp-up is completed. This can leads
-                #       to unexpected behaviours such as the one in the following example:
-                #       A load test shape has the following stages:
-                #           stage 1: (user_count=100, spawn_rate=1) for t < 50s
-                #           stage 2: (user_count=120, spawn_rate=1) for t < 100s
-                #           stage 3: (user_count=130, spawn_rate=1) for t < 120s
-                #        Because the first stage will take 100s to complete, the second stage
-                #        will be skipped completely because the shape worker will be blocked
-                #        at the `self.start()` of the first stage.
-                #        Of course, this isn't a problem if the load test shape is well-defined.
-                #        We should probably use a `gevent.timeout` with a duration a little over
-                #        `(user_count - prev_user_count) / spawn_rate` in order to limit the runtime
-                #        of each load test shape stage.
-                self.start(user_count=user_count, spawn_rate=spawn_rate, user_classes=user_classes)
-                self.shape_last_tick = current_tick
-            shape_adjustment_time_ms = time.time() - shape_adjustment_start
-            gevent.sleep(max(1 - shape_adjustment_time_ms, 0))
 
     def stop(self) -> None:
         """
@@ -397,13 +407,7 @@ class Runner:
         if self.spawning_greenlet and not self.spawning_greenlet.ready():
             self.spawning_greenlet.kill(block=True)
 
-        if self.environment.shape_class is not None and self.shape_greenlet is not greenlet.getcurrent():
-            # If the test was not started yet and locust is
-            # stopped/quit, shape_greenlet will be None.
-            if self.shape_greenlet is not None:
-                self.shape_greenlet.kill(block=True)
-                self.shape_greenlet = None
-            self.shape_last_tick = None
+        self._stop_shape_worker()
 
         self.stop_users(self.user_classes_count)
 
@@ -883,14 +887,7 @@ class MasterRunner(DistributedRunner):
             self.final_user_classes_count = {**self.reported_user_classes_count}
             self.update_state(STATE_STOPPING)
 
-            if (
-                self.environment.shape_class is not None
-                and self.shape_greenlet is not None
-                and self.shape_greenlet is not greenlet.getcurrent()
-            ):
-                self.shape_greenlet.kill(block=True)
-                self.shape_greenlet = None
-                self.shape_last_tick = None
+            self._stop_shape_worker()
 
             self._users_dispatcher = None
 

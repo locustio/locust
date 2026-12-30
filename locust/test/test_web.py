@@ -1229,6 +1229,107 @@ class TestWebUI(LocustTestCase, _HeaderCheckMixin):
 
         requests.post("http://127.0.0.1:%i/stop" % self.web_port)
 
+    def test_swarm_shape_class_cancels_run_time_timer(self):
+        class User1(User):
+            wait_time = constant(1)
+
+            @task
+            def t(self):
+                pass
+
+        class TestShape(LoadTestShape):
+            def tick(self):
+                if self.get_run_time() < 10:
+                    return 2, 2
+                return None
+
+        self.environment.web_ui.userclass_picker_is_active = True
+        self.environment.available_user_classes = {"User1": User1}
+        self.environment.available_shape_classes = {"TestShape": TestShape()}
+        self.environment.parsed_options = get_parser().parse_args()
+
+        response = requests.post(
+            "http://127.0.0.1:%i/swarm" % self.web_port,
+            data={
+                "user_count": 5,
+                "spawn_rate": 5,
+                "host": "https://localhost",
+                "run_time": "1s",
+                "user_classes": "User1",
+                "shape_class": "Default",
+            },
+        )
+        self.assertEqual(200, response.status_code)
+
+        response = requests.post(
+            "http://127.0.0.1:%i/swarm" % self.web_port,
+            data={
+                "host": "https://localhost",
+                "user_classes": "User1",
+                "shape_class": "TestShape",
+            },
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertIsNone(self.web_ui._run_time_greenlet)
+        self.assertIsNone(self.web_ui._swarm_greenlet)
+
+        gevent.sleep(1.5)
+        response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port)
+        self.assertEqual("running", response.json()["state"])
+
+        requests.post("http://127.0.0.1:%i/stop" % self.web_port)
+
+    def test_swarm_switching_from_shape_class_to_default_stops_shape_worker(self):
+        class User1(User):
+            wait_time = constant(1)
+
+            @task
+            def t(self):
+                pass
+
+        class TestShape(LoadTestShape):
+            def tick(self):
+                if self.get_run_time() < 10:
+                    return 2, 2
+                return None
+
+        self.environment.web_ui.userclass_picker_is_active = True
+        self.environment.available_user_classes = {"User1": User1}
+        self.environment.available_shape_classes = {"TestShape": TestShape()}
+
+        response = requests.post(
+            "http://127.0.0.1:%i/swarm" % self.web_port,
+            data={
+                "host": "https://localhost",
+                "user_classes": "User1",
+                "shape_class": "TestShape",
+            },
+        )
+        self.assertEqual(200, response.status_code)
+        gevent.sleep(0.2)
+        self.assertIsNotNone(self.runner.shape_greenlet)
+
+        response = requests.post(
+            "http://127.0.0.1:%i/swarm" % self.web_port,
+            data={
+                "user_count": 4,
+                "spawn_rate": 4,
+                "host": "https://localhost",
+                "user_classes": "User1",
+                "shape_class": "Default",
+            },
+        )
+        self.assertEqual(200, response.status_code)
+        self.assertIsNone(self.runner.shape_greenlet)
+        self.assertIsNone(self.environment.shape_class)
+
+        gevent.sleep(1.2)
+        response = requests.get("http://127.0.0.1:%i/stats/requests" % self.web_port)
+        self.assertEqual("running", response.json()["state"])
+        self.assertEqual(4, response.json()["user_count"])
+
+        requests.post("http://127.0.0.1:%i/stop" % self.web_port)
+
     def test_swarm_replaces_run_time_timer(self):
         class MyUser(User):
             wait_time = constant(1)
