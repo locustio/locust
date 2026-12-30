@@ -2655,6 +2655,34 @@ class TestMasterRunner(LocustRunnerTestCase):
             self.assertEqual(STATE_STOPPED, master.state, "All workers went missing but test didn't stop.")
 
     @mock.patch("locust.runners.HEARTBEAT_INTERVAL", new=0.1)
+    def test_headless_master_quits_when_last_worker_goes_missing(self):
+        class TestUser(User):
+            @task
+            def my_task(self):
+                gevent.sleep(600)
+
+        with (
+            mock.patch("locust.rpc.rpc.Server", mocked_rpc()) as server,
+            patch_env("LOCUST_WAIT_FOR_WORKERS_REPORT_AFTER_RAMP_UP", "0.1"),
+        ):
+            self.environment.parsed_options = mock.Mock(headless=True, tags=None, exclude_tags=None)
+            master = self.get_runner(user_classes=[TestUser])
+            server.mocked_send(Message("client_ready", __version__, "fake_client1"))
+            master.start(1, 1)
+            server.mocked_send(Message("spawning", None, "fake_client1"))
+            server.mocked_send(
+                Message(
+                    "heartbeat",
+                    {"state": STATE_RUNNING, "current_cpu_usage": 50, "current_memory_usage": 200, "count": 1},
+                    "fake_client1",
+                )
+            )
+            with mock.patch.object(master, "quit") as quit_mock:
+                sleep(0.6)
+                self.assertEqual(1, len(master.clients.missing))
+                quit_mock.assert_called_once_with()
+
+    @mock.patch("locust.runners.HEARTBEAT_INTERVAL", new=0.1)
     @mock.patch("locust.runners.HEARTBEAT_DEAD_INTERNAL", new=-3)
     def test_worker_missing_after_heartbeat_dead_interval(self):
         class TestUser(User):
