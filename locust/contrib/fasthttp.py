@@ -1,6 +1,15 @@
 from __future__ import annotations
 
-from locust.exception import CatchResponseError, LocustError, ResponseError, StopTest
+from locust.exception import (
+    CatchResponseError,
+    InterruptTaskSet,
+    LocustError,
+    RescheduleTask,
+    RescheduleTaskImmediately,
+    ResponseError,
+    StopTest,
+    StopUser,
+)
 from locust.user import User
 from locust.user.users import RestMixin
 from locust.util.deprecation import DeprecatedFastHttpLocustClass as FastHttpLocust  # noqa: F401
@@ -832,7 +841,17 @@ class ResponseContextManager(FastResponse):
             if isinstance(value, ResponseError):
                 self.request_meta["exception"] = value
                 self._report_request()
+            elif isinstance(
+                value, (StopUser, StopTest, RescheduleTask, RescheduleTaskImmediately, InterruptTaskSet)
+            ) or not isinstance(value, Exception):
+                # Task-control exceptions (and KeyboardInterrupt/GreenletExit)
+                # discard the sample, as before; just propagate.
+                return False
             else:
+                # The request completed, so report it as failed, but let the
+                # exception (e.g. a failed validation assert) propagate.
+                self.request_meta["exception"] = value
+                self._report_request()
                 return False
         else:
             try:

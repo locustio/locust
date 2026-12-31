@@ -20,7 +20,16 @@ from requests.utils import DEFAULT_CA_BUNDLE_PATH, extract_zipped_paths
 from urllib3 import PoolManager
 from urllib3.util import create_urllib3_context
 
-from .exception import CatchResponseError, LocustError, ResponseError
+from .exception import (
+    CatchResponseError,
+    InterruptTaskSet,
+    LocustError,
+    RescheduleTask,
+    RescheduleTaskImmediately,
+    ResponseError,
+    StopTest,
+    StopUser,
+)
 
 if sys.version_info >= (3, 12):
     from typing import override
@@ -409,8 +418,17 @@ class ResponseContextManager(Response):
             if isinstance(value, ResponseError):
                 self.request_meta["exception"] = value
                 self._report_request()
+            elif isinstance(
+                value, (StopUser, StopTest, RescheduleTask, RescheduleTaskImmediately, InterruptTaskSet)
+            ) or not isinstance(value, Exception):
+                # Task-control exceptions (and KeyboardInterrupt/GreenletExit)
+                # discard the sample, as before; just propagate.
+                return False
             else:
-                # we want other unknown exceptions to be raised
+                # The request completed, so report it as failed, but let the
+                # exception (e.g. a failed validation assert) propagate.
+                self.request_meta["exception"] = value
+                self._report_request()
                 return False
         else:
             # Since we use the Exception message when grouping failures, in order to not get
