@@ -17,6 +17,7 @@ import gevent
 import gevent.pywsgi
 import pytest
 import urllib3
+from requests.auth import HTTPBasicAuth, _basic_auth_str
 from requests.exceptions import InvalidSchema, InvalidURL, MissingSchema, RequestException
 from urllib3.exceptions import SSLError
 
@@ -82,6 +83,80 @@ class TestHttpSession(WebserverTestCase):
         s = self.get_client()
         r = s.get("/ultra_fast")
         self.assertEqual(200, r.status_code)
+
+    def test_client_basic_auth_blank_username_or_password(self):
+        received_auth = []
+
+        def application(environ, start_response):
+            received_auth.append(environ.get("HTTP_AUTHORIZATION"))
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            return [b"ok"]
+
+        server = gevent.pywsgi.WSGIServer(("127.0.0.1", 0), application, log=None)
+        server.start()
+        self.addCleanup(server.stop)
+        port = server.server_port
+
+        captured_urls = []
+
+        def on_request(**kw):
+            captured_urls.append(kw["url"])
+
+        self.environment.events.request.add_listener(on_request)
+
+        for raw_user, raw_pass, expected_user, expected_pass in (
+            ("apikey", "", "apikey", ""),
+            ("", "token", "", "token"),
+            ("api%3Akey", "", "api:key", ""),
+            ("", "p%40ss%2Fword", "", "p@ss/word"),
+        ):
+            with self.subTest(raw_user=raw_user, raw_pass=raw_pass):
+                received_auth.clear()
+                captured_urls.clear()
+                client = self.get_client(base_url=f"http://{raw_user}:{raw_pass}@127.0.0.1:{port}")
+                self.addCleanup(client.close)
+                expected_base = f"http://127.0.0.1:{port}"
+                expected_header = _basic_auth_str(expected_user, expected_pass)
+
+                self.assertEqual(expected_base, client.base_url)
+                self.assertEqual(HTTPBasicAuth(expected_user, expected_pass), client.auth)
+
+                client.get("/auth_check")
+                self.assertEqual([expected_header], received_auth)
+                self.assertEqual([f"{expected_base}/auth_check"], captured_urls)
+                self.assertNotIn("@", captured_urls[0])
+                if raw_user:
+                    self.assertNotIn(raw_user, captured_urls[0])
+                if raw_pass:
+                    self.assertNotIn(raw_pass, captured_urls[0])
+
+                # Absolute request without inline credentials still uses session auth.
+                client.get(f"{expected_base}/auth_check")
+                self.assertEqual([expected_header, expected_header], received_auth)
+
+                # Clearing session auth stops sending the header.
+                client.auth = None
+                client.get("/auth_check")
+                self.assertEqual([expected_header, expected_header, None], received_auth)
+
+    def test_client_basic_auth_ipv6_and_edge_cases(self):
+        for url, expected_base, expected_auth in (
+            ("http://apikey:@[::1]:8089/base", "http://[::1]:8089/base", HTTPBasicAuth("apikey", "")),
+            ("http://:token@[::1]:8089/base", "http://[::1]:8089/base", HTTPBasicAuth("", "token")),
+            ("http://locust:p%40ss%2Fword@example.com", "http://example.com", HTTPBasicAuth("locust", "p@ss/word")),
+            ("http://key@example.com", "http://key@example.com", None),
+            ("http://:@example.com", "http://:@example.com", None),
+            ("", "", None),
+            (None, None, None),
+        ):
+            with self.subTest(url=url):
+                client = HttpSession(
+                    base_url=url,
+                    request_event=self.environment.events.request,
+                    user=None,
+                )
+                self.assertEqual(expected_base, client.base_url)
+                self.assertEqual(expected_auth, client.auth)
 
     def test_bytes_urls_reach_the_http_server(self):
         for suffix in ("/ultra_fast", "/echo_target/café?q=hello", "/ultra_fast?query=value"):
