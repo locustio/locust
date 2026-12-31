@@ -41,7 +41,9 @@ def test_postgres_user_reports_successful_query_to_its_environment():
     assert env_requests[0]["request_type"] == "psql"
     assert env_requests[0]["name"] == "execute_query"
     assert env_requests[0]["response_length"] == 0
-    assert env_requests[0].get("exception") is None
+    assert env_requests[0]["exception"] is None
+    assert env_requests[0]["context"] == {}
+    assert env_requests[0]["start_time"] > 0
     assert global_requests == []
 
 
@@ -77,6 +79,8 @@ def test_postgres_user_reports_failed_query_to_its_environment():
     assert env_requests[0]["request_type"] == "psql"
     assert env_requests[0]["name"] == "execute_query"
     assert env_requests[0]["exception"] is error
+    assert env_requests[0]["context"] == {}
+    assert env_requests[0]["start_time"] > 0
     assert global_requests == []
 
 

@@ -74,7 +74,9 @@ class TestMongoDBUser(unittest.TestCase):
         self.assertEqual("MONGODB", env_requests[0]["request_type"])
         self.assertEqual("QUERY", env_requests[0]["name"])
         self.assertEqual(0, env_requests[0]["response_length"])
-        self.assertIsNone(env_requests[0].get("exception"))
+        self.assertIsNone(env_requests[0]["exception"])
+        self.assertEqual({}, env_requests[0]["context"])
+        self.assertGreater(env_requests[0]["start_time"], 0)
         self.assertEqual([], global_requests)
 
     def test_execute_query_reports_failure_to_user_environment(self):

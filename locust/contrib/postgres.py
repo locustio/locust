@@ -22,6 +22,9 @@ class PostgresClient:
                 name="execute_query",
                 response_time=response_time,
                 response_length=0,
+                exception=None,
+                context={},
+                start_time=start_time,
             )
             return cursor
         except Exception as e:
@@ -32,6 +35,8 @@ class PostgresClient:
                 response_time=response_time,
                 response_length=0,
                 exception=e,
+                context={},
+                start_time=start_time,
             )
             return None
 
