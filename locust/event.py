@@ -29,17 +29,24 @@ class EventHook:
 
     def __init__(self):
         self._handlers = []
+        # Cached tuple snapshot of _handlers, rebuilt when listeners change.
+        # fire() is called once per request, so it should not copy the list
+        # every time; iterating the snapshot gives the same semantics as
+        # iterating a copy (listeners added/removed while firing do not
+        # affect the current fire).
+        self._handlers_snapshot: tuple = ()
 
     def add_listener(self, handler):
         self._handlers.append(handler)
+        self._handlers_snapshot = tuple(self._handlers)
         return handler
 
     def remove_listener(self, handler):
         self._handlers.remove(handler)
+        self._handlers_snapshot = tuple(self._handlers)
 
     def fire(self, *, reverse=False, **kwargs):
-        # iterate over a copy, so that listeners can add or remove listeners while the event is firing
-        handlers = self._handlers[::-1] if reverse else self._handlers.copy()
+        handlers = self._handlers_snapshot[::-1] if reverse else self._handlers_snapshot
         for handler in handlers:
             try:
                 handler(**kwargs)
