@@ -124,6 +124,26 @@ class TestFastHttpSession(WebserverTestCase):
         self.assertEqual(1, self.runner.stats.get("/", "GET").num_requests)
         self.assertEqual(1, self.runner.stats.get("/", "GET").num_failures)
 
+    def test_connection_closed_without_response_is_not_retried(self):
+        # geventhttpclient used to resend idempotent requests up to
+        # concurrency + 1 extra times when the server closed the connection
+        # without answering, while Locust reported a single request
+        received = []
+
+        def handle(sock, address):
+            received.append(sock.recv(4096))
+            sock.close()
+
+        server = StreamServer(("127.0.0.1", 0), handle)
+        server.start()
+        s = FastHttpSession("http://127.0.0.1:%i" % server.server_port, self.environment.events.request, user=None)
+        r = s.get("/")
+        server.stop()
+        self.assertEqual(r.status_code, 0)
+        self.assertEqual(1, len(received))
+        self.assertEqual(1, self.runner.stats.get("/", "GET").num_requests)
+        self.assertEqual(1, self.runner.stats.get("/", "GET").num_failures)
+
     def test_error_message(self):
         s = self.get_client()
         kwargs = {}

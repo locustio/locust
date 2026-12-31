@@ -772,6 +772,15 @@ class LocustUserAgent(UserAgent):
     def _urlopen(self, request):
         """Override _urlopen() in order to make it use the response_type attribute"""
         client = self.clientpool.get_client(request.url_split)
+        # geventhttpclient silently resends idempotent requests when the connection
+        # closes before a response arrives, up to ``pool.size + 1`` extra times
+        # (12 sends with the default concurrency of 10), while Locust only reports
+        # one request. That hides dropped requests and puts more load on the
+        # server than the stats show, so turn those retries off: a dropped
+        # connection should be reported as a failure, like with HttpUser.
+        # The pool's semaphore and socket queue are already sized at construction,
+        # so ``size`` only feeds the retry count (``attempts_left = size + 1``).
+        client._connection_pool.size = -1
         # quoted_uri (percent-encoded, as geventhttpclient's own UserAgent sends it) was added in geventhttpclient 2.3.4
         request_uri = getattr(request.url_split, "quoted_uri", request.url_split.request_uri)
         resp = client.request(request.method, request_uri, body=request.payload, headers=request.headers)
