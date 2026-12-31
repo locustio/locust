@@ -501,6 +501,26 @@ class TestHttpUserRest(WebserverTestCase):
 
         self.assertEqual(0, self.num_failures)
 
+    def test_catch_response_exception_in_with_block_is_reported_and_raised(self):
+        with self.assertRaises(AssertionError):
+            with self.user.client.get("/ultra_fast", catch_response=True) as response:
+                assert response.text == "NOPE", "unexpected body"
+
+        self.assertEqual(1, self.num_failures)
+        self.assertEqual(0, self.num_success)
+        self.assertIsInstance(self.last_failure_exception, AssertionError)
+
+    def test_catch_response_task_control_exception_discards_sample(self):
+        # existing behaviour, unlike other exceptions: no sample is reported
+        for exception_type in (StopUser, StopTest, RescheduleTask, RescheduleTaskImmediately, InterruptTaskSet):
+            with self.subTest(exception_type=exception_type.__name__):
+                with self.assertRaises(exception_type):
+                    with self.user.client.get("/ultra_fast", catch_response=True):
+                        raise exception_type()
+
+        self.assertEqual(0, self.num_success)
+        self.assertEqual(0, self.num_failures)
+
     def test_rest_invalid_json(self):
         with self.user.rest("GET", "/ultra_fast") as response:
             self.assertIsNone(response.js)
