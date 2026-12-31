@@ -8,7 +8,7 @@ import sys
 import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, cast
-from urllib.parse import unquote, urlparse, urlunparse
+from urllib.parse import urlparse, urlunparse
 
 import requests
 from requests import Response
@@ -16,7 +16,7 @@ from requests.adapters import HTTPAdapter
 from requests.auth import HTTPBasicAuth
 from requests.compat import basestring
 from requests.exceptions import InvalidSchema, InvalidURL, MissingSchema, RequestException
-from requests.utils import DEFAULT_CA_BUNDLE_PATH, extract_zipped_paths
+from requests.utils import DEFAULT_CA_BUNDLE_PATH, extract_zipped_paths, get_auth_from_url
 from urllib3 import PoolManager
 from urllib3.util import create_urllib3_context
 
@@ -98,22 +98,25 @@ class HttpSession(requests.Session):
         self.request_name: str | None = None
 
         # Check for basic authentication
-        parsed_url = urlparse(self.base_url)
-        if parsed_url.username and parsed_url.password:
-            # remove username and password from the base_url (keeping e.g. the brackets of an IPv6 host)
-            netloc = parsed_url.netloc.rpartition("@")[2]
-            self.base_url = urlunparse(
-                (
-                    parsed_url.scheme,
-                    netloc,
-                    parsed_url.path,
-                    parsed_url.params,
-                    parsed_url.query,
-                    parsed_url.fragment,
+        if self.base_url:
+            parsed_url = urlparse(self.base_url)
+            username, password = get_auth_from_url(self.base_url)
+            # either one can be blank, e.g. an API key as username and no password
+            if username or password:
+                # remove username and password from the base_url (keeping e.g. the brackets of an IPv6 host)
+                netloc = parsed_url.netloc.rpartition("@")[2]
+                self.base_url = urlunparse(
+                    (
+                        parsed_url.scheme,
+                        netloc,
+                        parsed_url.path,
+                        parsed_url.params,
+                        parsed_url.query,
+                        parsed_url.fragment,
+                    )
                 )
-            )
-            # configure requests to use basic auth (credentials in a URL are percent-encoded)
-            self.auth = HTTPBasicAuth(unquote(parsed_url.username), unquote(parsed_url.password))
+                # configure requests to use basic auth
+                self.auth = HTTPBasicAuth(username, password)
 
         self.mount("https://", LocustHttpAdapter(pool_manager=pool_manager))
         self.mount("http://", LocustHttpAdapter(pool_manager=pool_manager))
