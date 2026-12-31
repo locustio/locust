@@ -21,7 +21,13 @@ class MongoDBClient(MongoClient):
 
             response_time = int((time.time() - start_time) * 1000)
             self.request_event.fire(
-                request_type="MONGODB", name="QUERY", response_time=response_time, response_length=0
+                request_type="MONGODB",
+                name="QUERY",
+                response_time=response_time,
+                response_length=0,
+                exception=None,
+                context={},
+                start_time=start_time,
             )
         except PyMongoError as e:
             response_time = int((time.time() - start_time) * 1000)
@@ -31,6 +37,8 @@ class MongoDBClient(MongoClient):
                 response_time=response_time,
                 response_length=0,
                 exception=e,
+                context={},
+                start_time=start_time,
             )
 
 
