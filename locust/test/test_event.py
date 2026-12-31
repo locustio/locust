@@ -64,3 +64,27 @@ def test_measured_task_stops_user():
         assert calls == ["task"]
     finally:
         greenlet.kill()
+
+
+def test_fire_uses_snapshot_of_listeners():
+    # Listeners added or removed while firing must not affect the current
+    # fire, only subsequent ones (same semantics as iterating a copy).
+    event = EventHook()
+    calls = []
+
+    def second(**kwargs):
+        calls.append("second")
+
+    def first(**kwargs):
+        calls.append("first")
+        event.remove_listener(second)
+        event.add_listener(lambda **kwargs: calls.append("third"))
+
+    event.add_listener(first)
+    event.add_listener(second)
+    event.fire()
+    assert calls == ["first", "second"]
+
+    calls.clear()
+    event.fire()
+    assert calls == ["first", "third"]

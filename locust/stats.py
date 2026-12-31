@@ -240,12 +240,20 @@ class RequestStats:
         return self.total.start_time
 
     def log_request(self, method: str, name: str, response_time: int, content_length: int) -> None:
-        self.total.log(response_time, content_length)
-        self.entries[(name, method)].log(response_time, content_length)
+        # Compute the timestamp and the rounded response time once and share them
+        # between the aggregated entry and the per-name entry, instead of letting
+        # each StatsEntry.log() call time.time() and bucket_response_time() again.
+        # This is the hottest path in Locust (once per request), and sharing also
+        # keeps the two entries consistent with each other.
+        current_time = time.time()
+        rounded_response_time = bucket_response_time(response_time) if response_time is not None else None
+        self.total.log(response_time, content_length, current_time, rounded_response_time)
+        self.entries[(name, method)].log(response_time, content_length, current_time, rounded_response_time)
 
     def log_error(self, method: str, name: str, error: Exception | str | None) -> None:
-        self.total.log_error(error)
-        self.entries[(name, method)].log_error(error)
+        t = int(time.time())
+        self.total.log_error(error, t)
+        self.entries[(name, method)].log_error(error, t)
 
         # store error in errors dict
         key = StatsError.create_key(method, name, error)
@@ -363,9 +371,17 @@ class StatsEntry:
             self.response_times_cache = OrderedDict()
             self._cache_response_times(int(time.time()))
 
-    def log(self, response_time: int, content_length: int) -> None:
-        # get the time
-        current_time = time.time()
+    def log(
+        self,
+        response_time: int,
+        content_length: int,
+        current_time: float | None = None,
+        rounded_response_time: int | None = None,
+    ) -> None:
+        # current_time/rounded_response_time may be precomputed by the caller
+        # (RequestStats.log_request) so they are not computed twice per request
+        if current_time is None:
+            current_time = time.time()
         t = int(current_time)
 
         if self.use_response_times_cache and self.last_request_timestamp and t > int(self.last_request_timestamp):
@@ -389,7 +405,8 @@ class StatsEntry:
             # to avoid to much data that has to be transferred to the master node when
             # running in distributed mode, we save the response time rounded in a dict
             # so that 147 becomes 150, 3432 becomes 3400 and 58760 becomes 59000
-            rounded_response_time = bucket_response_time(response_time)
+            if rounded_response_time is None:
+                rounded_response_time = bucket_response_time(response_time)
 
             # increase request count for the rounded key in response time dict
             self.response_times[rounded_response_time] += 1
@@ -397,9 +414,10 @@ class StatsEntry:
         # increase total content-length
         self.total_content_length += content_length
 
-    def log_error(self, error: Exception | str | None) -> None:
+    def log_error(self, error: Exception | str | None, t: int | None = None) -> None:
         self.num_failures += 1
-        t = int(time.time())
+        if t is None:
+            t = int(time.time())
         self.num_fail_per_sec[t] += 1
 
     @property
