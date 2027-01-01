@@ -1,4 +1,4 @@
-from locust import HttpUser, TaskSet, User, constant, task
+from locust import HttpUser, TaskSet, User, constant, tag, task
 from locust.env import Environment
 from locust.exception import (
     CatchResponseError,
@@ -334,6 +334,7 @@ class TestTaskSet(LocustTestCase):
         log = []
 
         class MyBaseTaskSet(TaskSet):
+            @tag("fast")
             @task(2)
             def t1(self):
                 log.append("base t1")
@@ -347,6 +348,8 @@ class TestTaskSet(LocustTestCase):
                 log.append("sub t1")
 
         self.assertEqual([MySubTaskSet.t1, MySubTaskSet.t1, MyBaseTaskSet.t2], MySubTaskSet.tasks)
+        self.assertEqual({"fast"}, MySubTaskSet.t1.locust_tag_set)
+        self.assertIsNot(MyBaseTaskSet.t1.locust_tag_set, MySubTaskSet.t1.locust_tag_set)
 
         taskset = MySubTaskSet(self.locust)
         for t in taskset.tasks:

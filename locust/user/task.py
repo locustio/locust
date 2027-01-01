@@ -172,6 +172,8 @@ def replace_overridden_tasks(inherited_tasks, class_dict):
             count = replacement.locust_task_weight
         else:
             count = sum(1 for task in inherited_tasks if getattr(task, "__name__", None) == name)
+            if "locust_tag_set" in dir(inherited_task):
+                replacement.locust_tag_set = set(inherited_task.locust_tag_set)
         new_tasks.extend([replacement] * count)
     return new_tasks, replaced
 
