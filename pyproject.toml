@@ -103,7 +103,7 @@ docs = [
     "alabaster==0.7.16",
     "babel==2.13.0",
     "docutils==0.21.2",
-    "imagesize==1.4.1",
+    "imagesize==2.0.2",
     "snowballstemmer==3.0.1",
     "sphinx-prompt==1.5.0",
     "sphinxcontrib-applehelp==2.0.0",

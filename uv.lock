@@ -1201,11 +1201,11 @@ wheels = [
 
 [[package]]
 name = "imagesize"
-version = "1.4.1"
+version = "2.0.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a7/84/62473fb57d61e31fef6e36d64a179c8781605429fd927b5dd608c997be31/imagesize-1.4.1.tar.gz", hash = "sha256:69150444affb9cb0d5cc5a92b3676f0b2fb7cd9ae39e947a5e11a36b4497cd4a", size = 1280026, upload-time = "2022-07-01T12:21:05.687Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/fb/adf4e1fb668393ecc68a7bc6dda026fc9c398aebe9c9f087ef0b30084dba/imagesize-2.0.2.tar.gz", hash = "sha256:04bb6059acb22cbc4bc4bd6f292bd8ade46cd9fa0aa26095eb94e21611d38196", size = 1884037, upload-time = "2026-12-26T16:34:24.764Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ff/62/85c4c919272577931d407be5ba5d71c20f0b616d31a0befe0ae45bb79abd/imagesize-1.4.1-py2.py3-none-any.whl", hash = "sha256:0d8d18d08f840c19d0ee7ca1fd82490fdc3729b7ac93f49870406ddde8ef8d8b", size = 8769, upload-time = "2022-07-01T12:21:02.467Z" },
+    { url = "https://files.pythonhosted.org/packages/be/8a/6fb4f94d59d54be96b336705c5612ec887d623e1f2ceeda4bbf1ebb236bd/imagesize-2.0.2-py3-none-any.whl", hash = "sha256:773fe3b5e22e47d08165711c7ac7e5d76bb1093d906bfe2e6e4492915085b180", size = 14903, upload-time = "2026-12-26T16:34:23.747Z" },
 ]
 
 [[package]]
@@ -1441,7 +1441,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "certifi", specifier = ">=2026.10.19" },
-    { name = "configargparse", specifier = ">=1.7.1" },
+    { name = "configargparse", specifier = ">=1.10.0" },
     { name = "dnspython", marker = "extra == 'dns'", specifier = ">=2.9.2" },
     { name = "flask", specifier = ">=2.0.0" },
     { name = "flask-cors", specifier = ">=3.0.10" },
@@ -1481,7 +1481,7 @@ docs = [
     { name = "alabaster", specifier = "==0.7.16" },
     { name = "babel", specifier = "==2.13.0" },
     { name = "docutils", specifier = "==0.21.2" },
-    { name = "imagesize", specifier = "==1.4.1" },
+    { name = "imagesize", specifier = "==2.0.2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.1" },
     { name = "pygments", specifier = ">=2.21.0" },
     { name = "pymilvus", specifier = ">=2.5.0" },
