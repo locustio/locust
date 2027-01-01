@@ -90,7 +90,7 @@ lint = [
     "pre-commit>=4.7.0,<5.0.0",
     "ruff==0.17.5",
     "mypy>=1.13.0,<1.15.0",
-    "types-requests==2.33.0.20260906",
+    "types-requests==2.33.0.20261030",
     "typos>=1.51.1"
 ]
 release = ["twine>=5.1.1,<6.0.0"]
