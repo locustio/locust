@@ -155,3 +155,33 @@ class TestTaskSet(LocustTestCase):
         l = TS(self.locust)
         self.assertRaises(RescheduleTask, lambda: l.run())
         self.assertEqual([1, 2, 3, 1, 2, 3, 1, 2, 3], log)
+
+    def test_task_sequence_with_overridden_task(self):
+        """A task defined again in a subclass replaces the inherited one, at its position in the sequence"""
+        log = []
+
+        class TS1(SequentialTaskSet):
+            @task
+            def t1(self):
+                log.append(1)
+
+            @task
+            def t2(self):
+                log.append(2)
+
+        class TS2(TS1):
+            @task
+            def t1(self):
+                log.append("sub 1")
+
+            @task
+            def t3(self):
+                log.append(3)
+                self.interrupt(reschedule=False)
+
+        self.assertEqual([TS2.t1, TS1.t2, TS2.t3], TS2.tasks)
+        self.assertEqual([TS1.t1, TS1.t2], TS1.tasks)
+
+        l = TS2(self.locust)
+        self.assertRaises(RescheduleTask, lambda: l.run())
+        self.assertEqual(["sub 1", 2, 3], log)
