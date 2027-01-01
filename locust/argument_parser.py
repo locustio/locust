@@ -466,7 +466,8 @@ def gt_zero(t):
 def json_user_config(string):
     try:
         if string.endswith(".json"):
-            with open(string) as file:
+            # utf-8-sig: some Windows editors save UTF-8 files with a BOM, which json.load() rejects
+            with open(string, encoding="utf-8-sig") as file:
                 user_config = json.load(file)
         else:
             user_config = json.loads(string)
@@ -479,6 +480,9 @@ def json_user_config(string):
                 raise configargparse.ArgumentTypeError("The user config must specify a user_class_name")
 
         return user_config
+
+    except UnicodeDecodeError as e:
+        raise configargparse.ArgumentTypeError(f"The --config-users file must be UTF-8 encoded JSON: {e}")
 
     except json.decoder.JSONDecodeError as e:
         raise configargparse.ArgumentTypeError(f"The --config-users argument must be a valid JSON string or file: {e}")
