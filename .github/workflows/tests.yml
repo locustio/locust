@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.7"
           enable-cache: true
@@ -66,7 +66,7 @@ jobs:
 
       # Install node and yarn in order to build the front end during packaging
       - name: Set Node.js 22.x
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 22.x
           cache: "yarn"
@@ -241,7 +241,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.7"
           enable-cache: true
@@ -357,33 +357,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 22.x
           cache: "yarn"
           cache-dependency-path: locust/webui/yarn.lock
       - name: yarn install
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         with:
           cmd: install
           dir: locust/webui
       - name: yarn build
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         with:
           cmd: build
           dir: locust/webui
       - name: yarn test
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         with:
           cmd: test
           dir: locust/webui
       - name: yarn lint
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         with:
           cmd: lint
           dir: locust/webui
       - name: yarn type-check
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         with:
           cmd: type-check
           dir: locust/webui
@@ -523,14 +523,14 @@ jobs:
           skip-existing: true
 
       - name: yarn install
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         with:
           cmd: install
           dir: locust/webui
 
       # Set pre-release version
       - name: yarn version
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         if: github.ref == 'refs/heads/master'
         with:
           cmd: version ${{ needs.build_package.outputs.tag_short }}-next-${{ github.run_id }}
@@ -538,20 +538,20 @@ jobs:
 
       # Set tag build version
       - name: yarn version
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         if: startsWith(github.event.ref, 'refs/tags')
         with:
           cmd: version ${{ github.ref_name }}
           dir: locust/webui
 
       - name: yarn config
-        uses: borales/actions-yarn@v5
+        uses: borales/actions-yarn@v6
         with:
           cmd: config set npmAuthToken ${{ secrets.NPM_AUTH_TOKEN }}
           dir: locust/webui
 
     #   # Publish UI lib
-    #   - uses: borales/actions-yarn@v5
+    #   - uses: borales/actions-yarn@v6
     #     name: Publish package on NPM
     #     if: github.ref == 'refs/heads/master'
     #     with:
@@ -559,7 +559,7 @@ jobs:
     #       dir: locust/webui
 
     #   # On tag builds
-    #   - uses: borales/actions-yarn@v5
+    #   - uses: borales/actions-yarn@v6
     #     name: Publish package on NPM
     #     if: startsWith(github.event.ref, 'refs/tags')
     #     with:
