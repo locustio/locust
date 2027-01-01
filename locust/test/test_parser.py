@@ -12,6 +12,8 @@ from io import StringIO
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from unittest import mock
 
+import configargparse
+
 from .mock_locustfile import mock_locustfile
 from .testcases import LocustTestCase
 from .util import get_locustfiles_from_args
@@ -77,6 +79,28 @@ class TestParser(unittest.TestCase):
                     f.write('{"user_class_name": "User", "name": "사용자 ✓"}')
                 user_config = json_user_config(path)
                 self.assertEqual([{"user_class_name": "User", "name": "사용자 ✓"}], user_config)
+
+    def test_config_users_json_file_rejects_non_utf8(self):
+        for encoding in ("cp1252", "utf-16"):
+            with self.subTest(encoding=encoding), TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "users.json")
+                with open(path, "w", encoding=encoding) as f:
+                    f.write('{"user_class_name": "User", "name": "café"}')
+                with self.assertRaisesRegex(configargparse.ArgumentTypeError, "--config-users.*UTF-8"):
+                    json_user_config(path)
+
+    def test_config_users_non_utf8_cli_error(self):
+        for encoding in ("cp1252", "utf-16"):
+            with self.subTest(encoding=encoding), TemporaryDirectory() as temp_dir:
+                path = os.path.join(temp_dir, "users.json")
+                with open(path, "w", encoding=encoding) as f:
+                    f.write('{"user_class_name": "User", "name": "café"}')
+                with mock.patch("sys.stderr", new=StringIO()) as stderr:
+                    with self.assertRaises(SystemExit) as error:
+                        self.parser.parse_args(["--config-users", path])
+                self.assertEqual(2, error.exception.code)
+                self.assertIn("--config-users", stderr.getvalue())
+                self.assertIn("UTF-8", stderr.getvalue())
 
     def test_parse_options_from_toml_file(self):
         with NamedTemporaryFile(mode="w", suffix=".toml") as file:

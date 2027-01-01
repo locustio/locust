@@ -481,6 +481,9 @@ def json_user_config(string):
 
         return user_config
 
+    except UnicodeDecodeError as e:
+        raise configargparse.ArgumentTypeError(f"The --config-users file must be UTF-8 encoded JSON: {e}")
+
     except json.decoder.JSONDecodeError as e:
         raise configargparse.ArgumentTypeError(f"The --config-users argument must be a valid JSON string or file: {e}")
 
