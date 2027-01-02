@@ -7,6 +7,7 @@ from locust.user import (
     User,
     task,
 )
+from locust.user.markov_taskset import MarkovTaskSet, transition
 from locust.user.task import TaskSet
 
 from .fake_module1_for_env_test import MyUserWithSameName as MyUserWithSameName1
@@ -145,6 +146,62 @@ class TestEnvironment(LocustTestCase):
         environment.assign_equal_weights()
         u = environment.user_classes[0]
         verify_tasks(u, ["outside_task", "outside_task_2", "dict_task_1", "dict_task_2", "dict_task_3"])
+
+    def test_assign_equal_weights_keeps_markov_tasksets(self):
+        class MarkovTasks(MarkovTaskSet):
+            @transition("second")
+            def first(self):
+                pass
+
+            @transition("first")
+            def second(self):
+                pass
+
+        class Outer(TaskSet):
+            tasks = [MarkovTasks]
+
+            @task(3)
+            def plain(self):
+                pass
+
+        class MyUser1(User):
+            tasks = {MarkovTasks: 5}
+
+        class MyUser2(User):
+            tasks = [Outer]
+
+        environment = Environment(user_classes=[MyUser1, MyUser2])
+        environment.assign_equal_weights()
+
+        self.assertEqual([MarkovTasks], MyUser1.tasks)
+        self.assertCountEqual([MarkovTasks, Outer.plain], MyUser2.tasks)
+
+    def test_update_user_class_tasks_after_assign_equal_weights(self):
+        class Nested(TaskSet):
+            @task
+            def nested_task(self):
+                pass
+
+        class MyUser1(User):
+            tasks = [Nested]
+
+            @task(4)
+            def my_task(self):
+                pass
+
+            @task
+            def my_task_2(self):
+                pass
+
+        environment = Environment(
+            user_classes=[MyUser1],
+            available_user_classes={"MyUser1": MyUser1},
+            available_user_tasks={"MyUser1": MyUser1.tasks},
+        )
+        environment.assign_equal_weights()
+        environment.update_user_class({"user_class_name": "MyUser1", "tasks": ["my_task", "nested_task"]})
+
+        self.assertCountEqual([MyUser1.my_task, Nested.nested_task], MyUser1.tasks)
 
     def test_user_classes_with_zero_weight_are_removed(self):
         class MyUser1(User):
