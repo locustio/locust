@@ -95,3 +95,28 @@ class TestSocketIOUser(LocustTestCase):
             assert_the_server_saw_the_disconnect()
         finally:
             wsgi_server.stop()
+
+    def test_a_subclass_that_calls_super_on_stop_disconnects(self):
+        server = socketio.Server(async_mode="gevent")
+        wsgi_server = pywsgi.WSGIServer(("127.0.0.1", 0), socketio.WSGIApp(server), log=None)
+        wsgi_server.start()
+        stopped = []
+
+        class MyUser(SocketIOUser):
+            def on_stop(self):
+                stopped.append(True)
+                super().on_stop()
+
+        try:
+            user = MyUser(self.environment)
+            user.sio.connect(f"http://127.0.0.1:{wsgi_server.server_port}", transports=["polling"], wait_timeout=5)
+            gevent.sleep(0.1)
+            self.assertTrue(user.sio.connected)
+
+            user.on_stop()
+
+            self.assertEqual([True], stopped)
+            self.assertFalse(user.sio.connected, "a subclass calling super().on_stop() kept its connection")
+            self.assertTrue(user.sio_greenlet.dead, "a subclass calling super().on_stop() kept its greenlet")
+        finally:
+            wsgi_server.stop()
