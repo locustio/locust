@@ -199,7 +199,7 @@ def _setup_meter_provider(resource, metrics_exporters):
 
 
 def _setup_logger_provider(resource, logs_exporters):
-    from opentelemetry.logs import LogRecord
+    from opentelemetry.logs import LogRecord, SeverityNumber
     from opentelemetry.sdk.logs import LoggerProvider
     from opentelemetry.sdk.logs.export import (
         BatchLogRecordProcessor,
@@ -245,6 +245,18 @@ def _setup_logger_provider(resource, logs_exporters):
         else:
             logger.warning(f"Unknown logs exporter '{exporter}'. Ignored")
 
+    # Reproduces the std_to_otel() table from opentelemetry-instrumentation: the Python level decades 10-19 through
+    # 50-53 map onto the OTel DEBUG/INFO/WARN/ERROR/FATAL bands, and a level inside a decade takes that band's
+    # 2/3/4 refinement. Written here because that helper is only reachable through opentelemetry._logs, deprecated
+    # since 1.46.0 and slated for removal.
+    # https://opentelemetry.io/docs/specs/otel/logs/data-model/#field-severitynumber
+    def severity_for_level(levelno: int) -> SeverityNumber:
+        if levelno < logging.DEBUG:
+            return SeverityNumber.UNSPECIFIED
+        band, step = divmod(min(levelno, 53) - logging.DEBUG, 10)
+        bands = ("DEBUG", "INFO", "WARN", "ERROR", "FATAL")
+        return SeverityNumber[f"{bands[band]}{('', '2', '3', '4')[min(step, 3)]}"]
+
     class OpenTelemetryLoggingHandler(logging.Handler):
         def __init__(self):
             super().__init__()
@@ -260,6 +272,7 @@ def _setup_logger_provider(resource, logs_exporters):
                 self.otel_logger.emit(
                     LogRecord(
                         timestamp=int(record.created * 1_000_000_000),
+                        severity_number=severity_for_level(record.levelno),
                         severity_text=record.levelname,
                         body=self.format(record),
                         attributes=attributes,
