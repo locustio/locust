@@ -891,6 +891,9 @@ class TestFastHttpUserClass(WebserverTestCase):
             "aligned": b"a" * 1024 + "é\n".encode(),
             "ascii": b"first\nsecond\n",
             "crlf_boundary": b"a" * 1023 + b"\r\nlast\r\n",
+            "crlf_blank_lines": b"data: a\r\n\r\ndata: b\r\n\r\n",
+            "crlf_final_line": b"first\r\nlast\r",
+            "lone_cr": b"a\rb\n",
             "final_line": "first\né".encode(),
             "empty": b"",
             "invalid": b"first\na\xffb\n",
@@ -916,9 +919,11 @@ class TestFastHttpUserClass(WebserverTestCase):
             with self.subTest(name=name):
                 events.clear()
                 lines = list(client.iter_lines(f"/{name}"))
+                # Only "\n" ends a line; one trailing "\r" is dropped.
                 expected = body.decode("utf-8", errors="replace").split("\n")
                 if expected[-1] == "":
                     expected.pop()
+                expected = [line.removesuffix("\r") for line in expected]
                 self.assertEqual(expected, lines)
                 self.assertEqual(1, len(events))
                 self.assertIsNone(events[0]["exception"])
