@@ -931,7 +931,6 @@ class MasterRunner(DistributedRunner):
             gevent.sleep(HEARTBEAT_INTERVAL)
             if self.connection_broken:
                 self.reset_connection()
-                continue
 
             missing_clients_to_be_removed = []
             for client in self.clients.all:
