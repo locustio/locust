@@ -94,6 +94,9 @@ class SocketIOUser(User):
     """
     SocketIOUser creates an instance of :class:`socketio.Client` to log requests.
     See example in :gh:`examples/socketio/socketio_ex.py`.
+
+    The client is disconnected in :meth:`on_stop`, so a subclass that overrides ``on_stop``
+    has to call ``super().on_stop()``.
     """
 
     abstract = True
@@ -106,3 +109,17 @@ class SocketIOUser(User):
         self.sio = SocketIOClient(self.environment.events.request, **self.options)
         self.sio_greenlet = gevent.spawn(self.sio.wait)
         self.sio.on("*", self.sio.on_message)
+
+    def on_stop(self):
+        """
+        Disconnect the client and stop the greenlet that waits on it.
+
+        A subclass that overrides this has to call ``super().on_stop()``, or the user keeps both
+        once it stops. Locust calls ``on_stop`` when the user's greenlet ends in ``GreenletExit``,
+        ``StopUser`` or ``StopTest``, so a user whose ``on_start`` or task raises anything else is
+        not disconnected here.
+        """
+        # Without this, a user that has stopped keeps its connection and the greenlet waiting on it,
+        # so during a ramp down the server keeps a session for every user that is gone.
+        self.sio.shutdown()
+        self.sio_greenlet.kill()
